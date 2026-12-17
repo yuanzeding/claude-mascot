@@ -320,6 +320,7 @@ class App:
         self.poller = (DemoPoller if args.demo else Poller)(args, self.q)
         self.page_ready, self.running = False, True
         self.text_windows, self.settings_window = {}, None
+        self.pos = None                    # last known window position (x, y)
         self.cursor = cursor_reader()
         self.layout()
 
@@ -440,6 +441,8 @@ class App:
                 "strained": strained, "ctxHigh": strained, "quota": b.quota()}
 
     def js(self, code):
+        if not self.running:
+            return
         try:
             self.window.evaluate_js(code)
         except Exception:
@@ -592,25 +595,41 @@ class App:
             except Exception:
                 pass
 
-    def save_cfg_now(self):
+    def read_pos(self):
+        """Ask the window where it is (a round trip to the GUI thread): only from the loop."""
         try:
-            self.cfg["live2d_pos"] = [int(self.window.x), int(self.window.y)]
+            self.pos = (int(self.window.x), int(self.window.y))
         except Exception:
             pass
+        return self.pos
+
+    def save_cfg_now(self):
+        if self.pos:                       # the last position the loop saw: never asks the window
+            self.cfg["live2d_pos"] = list(self.pos)
         seen = sorted(self.book.handoff_seen.items(), key=lambda kv: kv[1] or 0)[-50:]
         self.cfg["handoff_seen"] = dict(seen)
         save_cfg(self.cfg)
 
     def quit(self):
+        """Close everything and end the process. A call into a window that is going away
+        can wait forever (macOS), so the process exits by itself shortly after, whatever
+        is still waiting."""
+        if not self.running:
+            return
         self.running = False
-        self.save_cfg_now()
-        for w in list(self.text_windows.values()) + [self.settings_window]:
+        self.page_ready = False
+        try:
+            self.save_cfg_now()
+        except Exception:
+            pass
+        print("[mascot] quitting", flush=True)
+        threading.Timer(1.5, lambda: os._exit(0)).start()
+        for w in list(self.text_windows.values()) + [self.settings_window, self.window]:
             try:
                 if w is not None:
                     w.destroy()
             except Exception:
                 pass
-        self.window.destroy()
 
     def loop(self):
         """Runs in pywebview's worker thread: data in, state + gaze out."""
@@ -619,7 +638,7 @@ class App:
             self.window.events.loaded.wait(30)
         except Exception:
             time.sleep(3)
-        last_state, last_save, last_details = 0.0, time.time(), 0.0
+        last_state, last_save, last_details, last_pos = 0.0, time.time(), 0.0, 0.0
         while self.running:
             got = False
             try:
@@ -633,17 +652,22 @@ class App:
             except queue.Empty:
                 pass
             now = time.time()
+            if not self.running:
+                break
+            if now - last_pos > 0.5:
+                last_pos = now
+                self.read_pos()
             if self.page_ready and (got or now - last_state > 1.0):
                 self.js("window.mascot && window.mascot.update(%s)" % json.dumps(self.state()))
                 last_state = now
             if got and "details" in self.text_windows and now - last_details > 5:
                 last_details = now
                 self.show_details()
-            if self.cursor and self.page_ready:
+            if self.cursor and self.page_ready and self.pos:
                 try:
                     cx, cy = self.cursor()
-                    hx = self.window.x + self.head[0]
-                    hy = self.window.y + self.head[1]
+                    hx = self.pos[0] + self.head[0]
+                    hy = self.pos[1] + self.head[1]
                     self.js("window.mascot && window.mascot.look(%.0f,%.0f)" % (cx - hx, cy - hy))
                 except Exception:
                     pass
@@ -657,6 +681,8 @@ class App:
         self.base_url = "http://127.0.0.1:%d" % srv.server_address[1]
         url = self.base_url + self.page
         x, y = self.cfg.get("live2d_pos", (None, None))
+        if x is not None:
+            self.pos = (x, y)
         if x is None:
             try:
                 s = self.webview.screens[0]
@@ -671,6 +697,13 @@ class App:
             self.character, self.W, self.H, x, y, "demo data" if self.args.demo else self.args.host,
             self.args.interval), flush=True)
         self.webview.start(self.loop, debug=self.args.debug)
+        # the last window closed (Quit, or closed some other way): save and leave at once
+        self.running = False
+        try:
+            self.save_cfg_now()
+        except Exception:
+            pass
+        os._exit(0)
 
 
 def diagnose(args):
