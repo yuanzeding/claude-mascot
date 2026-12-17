@@ -26,6 +26,17 @@ ART_CREDIT = ("素材：Claude大小姐的日记本（github.com/opsCar/claude-d
               "CC BY-NC-SA 4.0 — non-commercial use only. Fan work, not affiliated with Anthropic.")
 
 
+def terminal_notifier():
+    """Path of terminal-notifier (brew install terminal-notifier), whose notifications can
+    open a link when clicked; None when it is not installed."""
+    import shutil
+    for p in (shutil.which("terminal-notifier"), "/opt/homebrew/bin/terminal-notifier",
+              "/usr/local/bin/terminal-notifier"):
+        if p and os.path.exists(p):
+            return p
+    return None
+
+
 def fmt(n):
     n = n or 0
     if n >= 1e6:
@@ -129,11 +140,15 @@ class Book:
         # handoff reminder: a session with a big context that has been idle a while
         self.handoff_on, self.handoff_ctx, self.handoff_idle = True, 400000, 40 * 60
         self.handoff_seen = {}   # session -> its 'updated' when last reminded (persisted by the app)
+        self.job_alerts = False  # watched jobs: shown in the session list; alerts only if asked for
+        self.session_uri = None  # callable: session id -> link that opens that Claude session
 
     def take(self, d):
         self.snap, self.err, self.last_ok = d, None, time.time()
         sess = {s["session"]: s for s in d.get("sessions", [])}
         for e in d.get("events", []):
+            if e.get("kind") in ("job_done", "job_failed") and not self.job_alerts:
+                continue    # the session that started the job handles it
             old = [p for p in self.pending if e.get("session") and p.get("session") == e.get("session")]
             for p in old:
                 self.pending.remove(p)
@@ -216,9 +231,17 @@ class Book:
         title = "Claude · %s" % KIND_LABEL.get(e["kind"], e["kind"])
         text = "%s — %s" % (short(e.get("title"), 60), short(e.get("text"), 120))
         try:
-            if IS_MAC:
+            snd = "Basso" if e["kind"] == "job_failed" else "Glass"
+            uri = self.session_uri(e.get("session")) if self.session_uri else None
+            tn = terminal_notifier()
+            if IS_MAC and tn:
+                # clicking this notification opens the Claude session it is about
+                cmd = [tn, "-title", title, "-message", text, "-sound", snd, "-group", "claude-mascot"]
+                if uri:
+                    cmd += ["-open", uri]
+                subprocess.Popen(cmd)
+            elif IS_MAC:
                 q = lambda s: s.replace("\\", "\\\\").replace('"', '\\"')
-                snd = "Basso" if e["kind"] == "job_failed" else "Glass"
                 subprocess.Popen(["osascript", "-e", 'display notification "%s" with title "%s" '
                                   'sound name "%s"' % (q(text), q(title), snd)])
             elif sys.platform.startswith("linux"):

@@ -19,9 +19,11 @@ hooks there (~/.claude/mascot/mascot_status.py):
     when a session finishes a turn, needs your input, or a watched job ends
   * her eyes follow your mouse; while Claude works she looks down, reading
 
-Mouse: drag = move; click her = dismiss the alert shown (with no alert she reacts);
-click the bubble = read the alert in full (with no alert: the session list);
-right-click = menu.
+Mouse: drag = move; click her = open the Claude session the alert is about (VS Code
+comes forward on that session) and clear the alert; with no alert she reacts;
+click the bubble = read the alert in full (with no alert: the session list, with an
+Open button on each session); right-click = menu.
+Optional: brew install terminal-notifier, so a click on a notification opens the session too.
 
 Setup (once):  pip install pywebview
 The live2d character downloads its model package (about 4 MB) on first use from
@@ -40,6 +42,9 @@ PSD2Live, MIT. Fan work, not affiliated with Anthropic.
 """
 import argparse
 import functools
+import re
+import subprocess
+import urllib.parse
 import http.server
 import io
 import json
@@ -54,7 +59,7 @@ import zipfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from mascot_core import (Book, DemoPoller, Poller, add_common_args, load_cfg,  # noqa: E402
-                         save_cfg, IS_MAC, ART_CREDIT, KIND_LABEL, resolve_remote)
+                         save_cfg, IS_MAC, ART_CREDIT, KIND_LABEL, fmt, resolve_remote, terminal_notifier)
 
 LIVE2D = os.path.join(HERE, "live2d")
 MODEL_PAGE = "https://github.com/Isha70852/zeroToHeroHandBook/releases/tag/claude-ojousama-v2"
@@ -171,7 +176,11 @@ CHARACTERS = [("chibi", "Q版 Claude大小姐 (stickers)"), ("crosspet", "CrossP
 DEFAULT_SIZE = {"chibi": 160, "crosspet": 170, "clawd": 128, "live2d": 300}
 SIZE_LIMITS = (80, 600)
 DEFAULTS = {"hops": True, "calm": False, "lines": True, "muted": False, "quiet_bubble": False,
-            "interval": 3, "handoff_on": True, "handoff_ctx_k": 400, "handoff_idle_min": 40}
+            "interval": 3, "handoff_on": True, "handoff_ctx_k": 400, "handoff_idle_min": 40,
+            "editor": "vscode", "job_alerts": False}
+# where Claude Code runs: its extension opens a session from <scheme>://anthropic.claude-code/open?session=<id>
+EDITORS = [("vscode", "VS Code"), ("vscode-insiders", "VS Code Insiders"), ("cursor", "Cursor")]
+UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 CREDITS = {
     "chibi": ART_CREDIT,
     "crosspet": ("CrossPet Claude: art and lines from CrossPet (github.com/lokicorvus/crosspet, "
@@ -197,11 +206,20 @@ class Api:
         return {"settings": a.page_settings(), "state": a.state()}
 
     def click(self):
+        """Clicked her during an alert: open that Claude session and clear the alert."""
         a = self._app
         if not a.book.pending:
             return None
-        a.book.pending.pop(0)
+        e = a.book.pending.pop(0)
+        a.goto_session(e.get("session"))
         return a.state()
+
+    def goto_session(self, session_id):
+        return self._app.goto_session(session_id)
+
+    def goto_and_dismiss(self, alert_id, session_id):
+        self._app.goto_session(session_id)
+        return self.dismiss(alert_id)
 
     def ack_all(self):
         self._app.book.pending = []
@@ -231,8 +249,7 @@ class Api:
         return True
 
     def details(self):
-        self._app.show_text("Claude sessions on %s" % self._app.args.host, self._app.book.details_text(),
-                            "details")
+        self._app.show_details()
         return True
 
     def settings(self):
@@ -315,6 +332,8 @@ class App:
 
     def apply_book_settings(self):
         self.book.muted = bool(self.get("muted"))
+        self.book.job_alerts = bool(self.get("job_alerts"))
+        self.book.session_uri = self.session_uri
         self.book.handoff_on = bool(self.get("handoff_on"))
         self.book.handoff_ctx = int(self.get("handoff_ctx_k")) * 1000
         self.book.handoff_idle = int(self.get("handoff_idle_min")) * 60
@@ -327,6 +346,7 @@ class App:
         v = {k: self.get(k) for k in DEFAULTS}
         v.update(character=self.character, size=self.size,
                  characters=[{"id": c, "label": l} for c, l in CHARACTERS],
+                 editors=[{"id": c, "label": l} for c, l in EDITORS],
                  sizes={c: self.size_of(c) for c in DEFAULT_SIZE})
         return v
 
@@ -336,9 +356,11 @@ class App:
                 return max(lo, min(hi, cast(v[key])))
             except (KeyError, TypeError, ValueError):
                 return self.get(key)
-        for key in ("hops", "calm", "lines", "muted", "quiet_bubble", "handoff_on"):
+        for key in ("hops", "calm", "lines", "muted", "quiet_bubble", "handoff_on", "job_alerts"):
             if key in v:
                 self.cfg[key] = bool(v[key])
+        if v.get("editor") in dict(EDITORS):
+            self.cfg["editor"] = v["editor"]
         self.cfg["interval"] = num("interval", 1, 60, float)
         self.cfg["handoff_ctx_k"] = num("handoff_ctx_k", 50, 2000)
         self.cfg["handoff_idle_min"] = num("handoff_idle_min", 1, 600)
@@ -458,9 +480,12 @@ class App:
 <header><h1>%s: %s</h1><small>%s · %s</small></header>
 <pre>%s</pre>
 <footer><button onclick="pywebview.api.close_message()">Close</button>
-<button onclick='pywebview.api.dismiss(%s)'>Dismiss</button></footer>
+<button onclick='pywebview.api.dismiss(%s)'>Dismiss</button>%s</footer>
 </body></html>""" % (esc(KIND_LABEL.get(e.get("kind"), e.get("kind"))), esc(e.get("title")), when,
-                     esc(e.get("cwd")), esc(e.get("text")), esc(json.dumps(str(e.get("id")))))
+                     esc(e.get("cwd")), esc(e.get("text")), esc(json.dumps(str(e.get("id")))),
+                     ("<button onclick='pywebview.api.goto_and_dismiss(%s, %s)'><b>Go to session</b></button>"
+                      % (esc(json.dumps(str(e.get("id")))), esc(json.dumps(e.get("session")))))
+                     if self.session_uri(e.get("session")) else "")
         w = self.text_windows.get("message")
         if w is not None:
             try:
@@ -474,6 +499,88 @@ class App:
         self.text_windows["message"] = w
         try:
             w.events.closed += lambda: self.text_windows.pop("message", None)
+        except Exception:
+            pass
+
+    def session_uri(self, session_id):
+        """Link that makes the Claude Code extension open this session, or None."""
+        if not session_id or not UUID_RE.match(str(session_id)):
+            return None
+        return "%s://anthropic.claude-code/open?session=%s" % (self.get("editor"), urllib.parse.quote(session_id))
+
+    def goto_session(self, session_id):
+        """Bring the editor forward with that Claude session open."""
+        uri = self.session_uri(session_id)
+        if not uri:
+            return False
+        try:
+            if IS_MAC:
+                subprocess.Popen(["open", uri])
+            else:
+                import webbrowser
+                webbrowser.open(uri)
+            return True
+        except Exception:
+            return False
+
+    def details_html(self):
+        import html as _html
+        esc = lambda x: _html.escape(str(x if x is not None else ""))
+        b = self.book
+        snap = b.snap or {}
+        now = snap.get("now") or time.time()
+        q = b.quota()
+        rows = []
+        for x in snap.get("sessions", []):
+            age = now - (x.get("updated") or now)
+            doing = (x.get("activity") or "") if x.get("status") == "working" else ""
+            btn = ("<button onclick='pywebview.api.goto_session(%s)'>Open</button>" % esc(json.dumps(x.get("session")))
+                   if self.session_uri(x.get("session")) else "")
+            rows.append("<tr class='%s'><td>%s</td><td>%s</td><td class=n>%s</td><td class=n>%s</td>"
+                        "<td class=n>%s</td><td><b>%s</b><br><small>%s</small></td><td>%s</td></tr>" % (
+                            esc(x.get("status")), esc(x.get("status")), esc(doing),
+                            esc(fmt(x.get("context"))), esc(fmt(x.get("today"))),
+                            esc("%dm" % (age / 60) if age >= 60 else "%ds" % age),
+                            esc(x.get("title") or (x.get("session") or "")[:8]), esc(x.get("cwd")), btn))
+        jobs = "".join("<li>%s <b>%s</b> <small>%s</small></li>" % (esc(j.get("state")), esc(j["label"]), esc(j["log"]))
+                       for j in snap.get("jobs", []))
+        alerts = "".join("<li>%s <b>%s</b>: %s</li>" % (esc(KIND_LABEL.get(p["kind"], p["kind"])), esc(p.get("title")),
+                                                        esc((p.get("text") or "")[:120])) for p in b.pending)
+        return """<html><head><meta charset="utf-8"><style>
+  body { margin:0; padding:12px 16px; background:#fbf7ef; color:#3e2c28; font:13px -apple-system,"Helvetica Neue","PingFang TC",sans-serif; }
+  h1 { font-size:14px; margin:0 0 4px; } small { color:#8a7a70; } table { border-collapse:collapse; width:100%%; margin-top:10px; }
+  th { text-align:left; font-size:11px; color:#8a6a3a; border-bottom:1px solid #e2d3b5; padding:4px 6px; }
+  td { padding:5px 6px; border-bottom:1px solid #efe5d3; vertical-align:top; } td.n { text-align:right; white-space:nowrap; }
+  tr.needs_input td:first-child, tr.finished td:first-child { color:#c0504a; font-weight:600; }
+  tr.working td:first-child { color:#b78a1e; font-weight:600; }
+  button { font:inherit; padding:2px 12px; border:1px solid #b9924c; border-radius:12px; background:#fff; cursor:pointer; }
+  button:hover { background:#7d2f3f; color:#fbf7ef; } ul { margin:4px 0; padding-left:18px; }
+</style></head><body>
+<h1>Claude sessions on %s</h1>
+<small>today %s tokens%s · updated %s%s</small>
+<table><tr><th>status</th><th>doing</th><th>context</th><th>today</th><th>idle</th><th>session</th><th></th></tr>%s</table>
+%s%s</body></html>""" % (
+            esc(self.args.host), esc(fmt(snap.get("today_total"))),
+            esc(" · plan " + ", ".join("%s %g%%" % x for x in q)) if q else "",
+            time.strftime("%H:%M:%S", time.localtime(b.last_ok)) if b.last_ok else "never",
+            esc(" · last error: " + b.err) if b.err else "", "".join(rows),
+            "<h1 style='margin-top:14px'>Alerts</h1><ul>%s</ul>" % alerts if alerts else "",
+            "<h1 style='margin-top:14px'>Watched jobs</h1><ul>%s</ul>" % jobs if jobs else "")
+
+    def show_details(self):
+        page = self.details_html()
+        w = self.text_windows.get("details")
+        if w is not None:
+            try:
+                w.load_html(page)
+                return
+            except Exception:
+                self.text_windows.pop("details", None)
+        w = self.webview.create_window("Claude sessions on %s" % self.args.host, html=page, js_api=Api(self),
+                                       width=900, height=480, on_top=True)
+        self.text_windows["details"] = w
+        try:
+            w.events.closed += lambda: self.text_windows.pop("details", None)
         except Exception:
             pass
 
@@ -531,7 +638,7 @@ class App:
                 last_state = now
             if got and "details" in self.text_windows and now - last_details > 5:
                 last_details = now
-                self.show_text("", self.book.details_text(), "details")
+                self.show_details()
             if self.cursor and self.page_ready:
                 try:
                     cx, cy = self.cursor()
@@ -583,6 +690,8 @@ def diagnose(args):
                                          "" if clawd_ok() else " (downloaded when you switch to it)"))
     if IS_MAC:
         print("%s global cursor (AppKit)" % ("OK  " if cursor_reader() else "FAIL"))
+        print("%s terminal-notifier%s" % ("OK  " if terminal_notifier() else "--  ", "" if terminal_notifier()
+              else " not installed: notifications are not clickable (brew install terminal-notifier)"))
     print("...  ssh %s" % args.host)
     try:
         args.interval = args.interval or 3

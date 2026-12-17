@@ -36,6 +36,8 @@
   <label class="row"><span>Update every (s)</span><input id="interval" type="number" min="1" max="60" step="1"></label>
   <label class="row"><span>Notifications muted</span><input id="muted" type="checkbox"></label>
   <label class="row"><span>Hide bubble when quiet</span><input id="quiet_bubble" type="checkbox"></label>
+  <label class="row"><span>Alerts for watched jobs<small>off: jobs show in the session list only</small></span><input id="job_alerts" type="checkbox"></label>
+  <label class="row"><span>Open sessions in<small>clicking her during an alert opens that session</small></span><select id="editor"></select></label>
 
   <h2>Handoff reminder</h2>
   <label class="row"><span>Remind me to hand off a session</span><input id="handoff_on" type="checkbox"></label>
@@ -46,11 +48,13 @@
 <script>
   const $ = (id) => document.getElementById(id);
   const FIELDS = ["character", "size", "hops", "calm", "lines", "interval", "muted", "quiet_bubble",
-                  "handoff_on", "handoff_ctx_k", "handoff_idle_min"];
+                  "job_alerts", "editor", "handoff_on", "handoff_ctx_k", "handoff_idle_min"];
   let sizes = {};
   function fill(s) {
     if (!$("character").options.length)
       for (const c of s.characters) $("character").add(new Option(c.label, c.id));
+    if (!$("editor").options.length)
+      for (const c of s.editors) $("editor").add(new Option(c.label, c.id));
     sizes = s.sizes || {};
     for (const f of FIELDS) {
       const el = $(f);
