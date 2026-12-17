@@ -110,23 +110,24 @@ To update, run `git pull` in both clones. On the Claude Code machine, re-run
 |---|---|
 | **chibi** (default) | Q版 Claude大小姐 stickers, animated: breathing, sway, a lean toward the mouse, bobbing while Claude works, hops on alerts, crossfades |
 | **crosspet** | CrossPet's chibi Claude: a pose for every activity, blinking, time-of-day greetings, festival outfits, and short lines in her bubble |
+| **clawd** | Clawd, the pixel crab, from [ClawdMoji](https://github.com/afspies/ClawdMoji)'s animated emoji, drawn pixel-sharp. The character belongs to Anthropic, so the pictures are downloaded on first use into `desktop/clawd/` (git-ignored), not part of this repository |
 | **live2d** | a rigged model with blinking, gaze following, lip sync and expressions. Downloaded on first use from its [original release](https://github.com/Isha70852/zeroToHeroHandBook/releases/tag/claude-ojousama-v2) into `desktop/live2d/` (git-ignored), not part of this repository |
 
-| Claude is… | chibi | crosspet |
-|---|---|---|
-| thinking | thinking cloud | thinking |
-| reading / searching code | magnifier, book | reading |
-| editing files | typing, quill | writing |
-| running commands | coffee jitters | running |
-| on the web | binoculars | searching |
-| running subagents | passing a note | delegating |
-| compacting context | melting | packing a suitcase |
-| hitting an error | facepalm | oops, dizzy |
-| done / needs you | cheer, flag… / wave, megaphone… | proud / asking |
-| due for a handoff | letter | holding a parcel |
-| idle, context ≥ 80 % or a limit ≥ 90 % | sweat, melt | tired, swamped |
+| Claude is… | chibi | crosspet | clawd |
+|---|---|---|---|
+| thinking | thinking cloud | thinking | Clawd 9000 |
+| reading / searching code | magnifier, book | reading | Clawdlock Holmes |
+| editing files | typing, quill | writing | Bug Claught |
+| running commands | coffee jitters | running | on the barbie |
+| on the web | binoculars | searching | Clawdlock Holmes |
+| running subagents | passing a note | delegating | Clawdin Hood |
+| compacting context | melting | packing a suitcase | melting |
+| hitting an error | facepalm | oops, dizzy | this is fine |
+| done / needs you | cheer, flag… / wave, megaphone… | proud / asking | deal with it… / Uncle Clawd |
+| due for a handoff | letter | holding a parcel | Definitely Not Clawd |
+| idle, context ≥ 80 % or a limit ≥ 90 % | sweat, melt | tired, swamped | fire, melting |
 
-Options: `--character chibi|crosspet|live2d`, `--size N`, `--interval S`, `--no-hops`,
+Options: `--character chibi|crosspet|clawd|live2d`, `--size N`, `--interval S`, `--no-hops`,
 `--calm`, `--no-sound`, `--reset-pos`, `--diagnose`. All are remembered.
 
 ### Alerts for detached jobs
@@ -159,6 +160,11 @@ the log.
 - Both art sets are for non-commercial use only, and adaptations must keep the same
   license; see each folder's `ATTRIBUTION.txt` and `LICENSE`. The MIT license does not
   apply to the art.
+- **Clawd**: not included. The pictures come from
+  [ClawdMoji](https://github.com/afspies/ClawdMoji) by afspies and contributors (code MIT)
+  and are downloaded to your computer on first use. The Clawd character and the
+  Anthropic spark mark belong to Anthropic, PBC; ClawdMoji and this project are
+  unofficial fan projects.
 - **Live2D model**: not included. Its own terms (使用條款.md, downloaded with it) allow
   personal, non-commercial use and changes, and forbid redistributing the unmodified
   model files. Its player (`p2l.js`, `p2l_runtime.wasm`) is PSD2Live, MIT.

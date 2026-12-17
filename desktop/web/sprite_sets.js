@@ -86,6 +86,45 @@ export const SETS = {
   },
 };
 
+// Clawd: ClawdMoji's animated pixel emoji (github.com/afspies/ClawdMoji). The Clawd character
+// belongs to Anthropic, so the pictures are not in this repository: mascot_pet.py downloads
+// them from ClawdMoji into desktop/clawd/ (git-ignored) on first use.
+SETS.clawd = {
+  label: "Clawd",
+  src: (n) => `../clawd/${n === "emoji" ? "clawd_emoji.png" : "clawd_" + n + ".gif"}`,
+  widthRatio: 1.0,
+  pixelated: true,                     // crisp pixel art when scaled
+  calmPicture: "emoji",                // calm motion: the still Clawd instead of the GIFs
+  pools: {
+    idle: ["emoji", "emoji", "corkhat", "mariachi", "sushi", "surf"],
+    night: ["moonlight"],
+    offline: ["rain"],
+    strained: ["fire", "melting"],
+    working: ["emoji"],
+    thinking: ["9000"],
+    reading: ["detective"],
+    writing: ["bugcatcher"],
+    running: ["barbie"],
+    web: ["detective"],
+    delegating: ["robinhood"],
+    compacting: ["melting"],
+    error: ["fire"],
+    asking: ["unclesam"],
+    finished: ["dealwithit", "mariachi", "cakeaboo"],
+    needs_input: ["unclesam"],
+    job_done: ["cakeaboo", "birthday"],
+    job_failed: ["mad", "rain"],
+    handoff: ["notclawd"],
+    ack: ["love"],
+    poke: ["love", "clown"],
+    greet: ["love"],
+  },
+  greet: () => "greet",
+  blink: {},
+  festival: (d) => (d.getMonth() === 11 && d.getDate() >= 20 && d.getDate() <= 26 ? "santa" : null),
+  linesUrl: null,
+};
+
 // The character.json line category for a pose ("reading-2" -> "reading", "busy_left" -> "busy").
 export function lineKey(pose) {
   return pose.replace(/-\d+$/, "").replace(/_(left|right)$/, "");

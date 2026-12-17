@@ -2,6 +2,8 @@
 state/
 # Live2D model package, downloaded at runtime; its terms forbid redistributing it
 desktop/live2d/
+# Clawd pictures, downloaded at runtime from ClawdMoji (the character belongs to Anthropic)
+desktop/clawd/
 __pycache__/
 *.pyc
 *.tmp*

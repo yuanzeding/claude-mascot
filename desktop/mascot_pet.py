@@ -9,6 +9,8 @@ right-click menu; every setting is remembered):
          Art: Claude大小姐的日记本, CC BY-NC-SA 4.0 (chibi/ATTRIBUTION.txt).
   crosspet CrossPet's chibi Claude (CC BY-NC-SA 4.0, crosspet/ATTRIBUTION.txt), with a pose
          for each thing Claude does, blinking, greetings, festival outfits and lines.
+  clawd  Clawd, ClawdMoji's animated pixel emoji (the character belongs to Anthropic; the
+         pictures are downloaded on first use, not kept in this repository).
   live2d the rigged PSD2Live model (blinks, gaze, lip sync, expressions). Every few
 seconds it asks the host over ssh for the snapshot written by the Claude Code
 hooks there (~/.claude/mascot/mascot_status.py):
@@ -60,6 +62,18 @@ MODEL_ZIP = ("https://github.com/Isha70852/zeroToHeroHandBook/releases/download/
 NEEDED = ["p2l.js", "p2l_runtime.wasm", "claude.p2lrt", "reactions.json", "LICENSE-p2l-player.txt"]
 BUBBLE_H = 92
 
+# Clawd pixel emoji from ClawdMoji (MIT code; the Clawd character belongs to Anthropic, so
+# the pictures are downloaded to this computer on first use and never kept in this repository)
+CLAWD = os.path.join(HERE, "clawd")
+CLAWD_COMMIT = "f87fc75f0c61bcfe14050b6f97fd3d697f5ba5ed"
+CLAWD_RAW = "https://raw.githubusercontent.com/afspies/ClawdMoji/%s/" % CLAWD_COMMIT
+CLAWD_FILES = {"emoji/base/clawd_emoji.png": "clawd_emoji.png", "emoji/clawd9000/clawd_9000.gif": "clawd_9000.gif",
+               "LICENSE": "LICENSE-ClawdMoji.txt"}
+for _v in ("barbie", "birthday", "bugcatcher", "cakeaboo", "clown", "corkhat", "dealwithit", "detective",
+           "downunder", "fire", "love", "mad", "mariachi", "melting", "moonlight", "notclawd", "rain",
+           "robinhood", "santa", "surf", "sushi", "unclesam"):
+    CLAWD_FILES["emoji/%s/clawd_%s.gif" % (_v, _v)] = "clawd_%s.gif" % _v
+
 
 # ---------------------------------------------------------------- model files
 def model_ok():
@@ -88,13 +102,30 @@ def fetch_model():
           "fine; do not pass on the unmodified model files (see 使用條款.md)." % LIVE2D, flush=True)
 
 
+def clawd_ok():
+    return all(os.path.exists(os.path.join(CLAWD, f)) for f in CLAWD_FILES.values())
+
+
+def fetch_clawd():
+    """Download Clawd's pictures from ClawdMoji (pinned commit) for personal use."""
+    print("[mascot] downloading Clawd's pictures from github.com/afspies/ClawdMoji", flush=True)
+    os.makedirs(CLAWD, exist_ok=True)
+    for src, name in CLAWD_FILES.items():
+        with urllib.request.urlopen(CLAWD_RAW + src, timeout=60) as r:
+            data = r.read()
+        with open(os.path.join(CLAWD, name), "wb") as f:
+            f.write(data)
+    print("[mascot] saved in %s. The Clawd character belongs to Anthropic, PBC; ClawdMoji is an "
+          "unofficial fan project. For personal use only." % CLAWD, flush=True)
+
+
 # ---------------------------------------------------------------- local web server
 class _Handler(http.server.SimpleHTTPRequestHandler):
     def __init__(self, *a, **kw):
         super().__init__(*a, directory=HERE, **kw)
 
     def do_GET(self):  # serve only the page and the model, nothing else in this folder
-        if not self.path.startswith(("/web/", "/live2d/", "/chibi/", "/crosspet/")) or ".." in self.path:
+        if not self.path.startswith(("/web/", "/live2d/", "/chibi/", "/crosspet/", "/clawd/")) or ".." in self.path:
             self.send_error(404)
             return
         super().do_GET()
@@ -135,8 +166,8 @@ def cursor_reader():
 
 # ---------------------------------------------------------------- JS bridge
 CHARACTERS = [("chibi", "Q版 Claude大小姐 (stickers)"), ("crosspet", "CrossPet Claude (stickers)"),
-              ("live2d", "Claude 大小姐 Live2D")]
-DEFAULT_SIZE = {"chibi": 160, "crosspet": 170, "live2d": 300}
+              ("clawd", "Clawd (pixel crab, ClawdMoji)"), ("live2d", "Claude 大小姐 Live2D")]
+DEFAULT_SIZE = {"chibi": 160, "crosspet": 170, "clawd": 128, "live2d": 300}
 SIZE_LIMITS = (80, 600)
 DEFAULTS = {"hops": True, "calm": False, "lines": True, "muted": False, "quiet_bubble": False,
             "interval": 3, "handoff_on": True, "handoff_ctx_k": 400, "handoff_idle_min": 40}
@@ -146,6 +177,10 @@ CREDITS = {
                  "characters/claude/), by lokicorvus and CrossPet contributors.\n"
                  "Design: the community Claude娘 design. CC BY-NC-SA 4.0, non-commercial use only.\n"
                  "Fan work, not affiliated with Anthropic."),
+    "clawd": ("Clawd: animated pixel emoji from ClawdMoji (github.com/afspies/ClawdMoji) by afspies and "
+              "contributors.\nTheir code is MIT; the Clawd character and the Anthropic spark mark belong to "
+              "Anthropic, PBC.\nUnofficial fan project: the pictures are downloaded to this computer for "
+              "personal use and are not redistributed."),
 }
 
 
@@ -308,7 +343,7 @@ class App:
     def layout(self):
         """Window size, page URL path and her head position for the current character."""
         self.size = self.size_of(self.character)
-        if self.character in ("chibi", "crosspet"):
+        if self.character in ("chibi", "crosspet", "clawd"):
             ratio = 1.15 if self.character == "crosspet" else 1.0
             self.W = max(220, int(self.size * ratio) + 40)
             self.H = BUBBLE_H + self.size + 24
@@ -322,6 +357,8 @@ class App:
     def set_character(self, character):
         if character == "live2d" and not model_ok():
             fetch_model()
+        if character == "clawd" and not clawd_ok():
+            fetch_clawd()
         self.character = self.cfg["character"] = character
         save_cfg(self.cfg)
         self.layout()
@@ -478,6 +515,8 @@ def diagnose(args):
         print("%s %s pictures: %d" % ("OK  " if n else "MISSING", folder, n))
     print("%s Live2D model files in %s%s" % ("OK  " if model_ok() else "--  ", LIVE2D,
                                               "" if model_ok() else " (downloaded when you switch to it)"))
+    print("%s Clawd pictures in %s%s" % ("OK  " if clawd_ok() else "--  ", CLAWD,
+                                         "" if clawd_ok() else " (downloaded when you switch to it)"))
     if IS_MAC:
         print("%s global cursor (AppKit)" % ("OK  " if cursor_reader() else "FAIL"))
     print("...  ssh %s" % args.host)
@@ -497,7 +536,7 @@ def main():
     ap = argparse.ArgumentParser(description="Claude 大小姐 desktop mascot")
     add_common_args(ap, HERE)
     ap.add_argument("--character", choices=list(DEFAULT_SIZE), default=None,
-                    help="chibi (default), crosspet or live2d; remembered, also in Settings")
+                    help="chibi (default), crosspet, clawd or live2d; remembered, also in Settings")
     ap.add_argument("--size", type=int, default=None,
                     help="sticker height, or Live2D window width (remembered per character)")
     ap.add_argument("--no-hops", action="store_true", help="no hopping on alerts (remembered)")
@@ -510,6 +549,8 @@ def main():
     character = args.character or load_cfg().get("character", "chibi")
     if args.fetch_model or (character == "live2d" and not model_ok()):
         fetch_model()
+    if character == "clawd" and not clawd_ok():
+        fetch_clawd()
     if args.diagnose:
         return diagnose(args)
     try:

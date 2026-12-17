@@ -4,7 +4,7 @@
 // window.mascot.settings(o) when Settings change. She follows what Claude is doing,
 // breathes, sways, leans toward the mouse, hops on alerts and crossfades between stickers.
 import { SETS, lineKey } from "./sprite_sets.js";
-import { spriteKey, poolFor, choose, maySwitch, motionKind, motion, leanFromOffset, CALM, ROTATE_MS }
+import { spriteKey, poolFor, choose, maySwitch, motionKind, motion, leanFromOffset, CALM, ROTATE_MS, ALERTS }
   from "./sprite_logic.js";
 
 const $ = (id) => document.getElementById(id);
@@ -14,6 +14,7 @@ const set = SETS[q.get("set")] || SETS.chibi;
 const size = parseInt(q.get("size") || "160", 10);
 document.documentElement.style.setProperty("--h", size + "px");
 document.documentElement.style.setProperty("--w", Math.round(size * set.widthRatio) + "px");
+if (set.pixelated) document.documentElement.classList.add("pixelated");
 
 let state = null;
 const opt = { quietBubble: false, hops: true, calm: false, lines: true };
@@ -60,15 +61,18 @@ function effectiveKey(now) {
   return spriteKey(state, set.pools);
 }
 
+// calm motion with a set that has a still picture: show it, except for alerts
+const poolOf = (key) => (opt.calm && set.calmPicture && !ALERTS.has(key) ? [set.calmPicture] : poolFor(set, key));
+
 function pickSticker(now) {
   const key = effectiveKey(now);
   if (curKey === null || (key !== curKey && maySwitch(curKey, key, now - keySince))) {
     curKey = key; keySince = now;
-    show(choose(poolFor(set, key), curName));
+    show(choose(poolOf(key), curName));
     nextRotate = now + ROTATE_MS * (0.8 + 0.4 * Math.random());
     if (react && react.say) say(lineFor(curName));
   } else if (key === curKey && CALM.has(key) && now >= nextRotate) {
-    show(choose(poolFor(set, key), curName));
+    show(choose(poolOf(key), curName));
     nextRotate = now + ROTATE_MS * (0.8 + 0.4 * Math.random());
     if (key === "idle" && Math.random() < 0.25) say(lineFor(curName));   // a little idle chatter
   }
@@ -113,7 +117,12 @@ window.mascot = {
   },
   look(dx, dy) { leanTarget = leanFromOffset(dx); lastLook = performance.now(); },
   ack() { setReact("ack", 1800, { hop: true, talk: true }); },
-  settings(o) { Object.assign(opt, o); if (state) render(state); },
+  settings(o) {
+    const calmChanged = !!o.calm !== opt.calm;
+    Object.assign(opt, o);
+    if (calmChanged && set.calmPicture) curKey = null;   // re-pick: animated <-> still
+    if (state) render(state);
+  },
 };
 
 // --- click vs drag (pywebview drags the window from the drag regions)
