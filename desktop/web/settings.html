@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Mascot settings</title>
+<style>
+  :root { --gold:#b9924c; --wine:#7d2f3f; --ink:#3e2c28; }
+  html, body { margin:0; background:#fbf7ef; color:var(--ink);
+    font:13px -apple-system,"Helvetica Neue","PingFang TC",sans-serif; }
+  main { padding:14px 18px 10px; }
+  h2 { font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:#8a6a3a; margin:16px 0 6px; }
+  h2:first-child { margin-top:0; }
+  label.row { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:4px 0; }
+  label.row span small { display:block; color:#8a7a70; font-size:11px; }
+  input[type=number] { width:70px; padding:3px 5px; border:1px solid #d8c9ad; border-radius:6px; font:inherit; }
+  select { padding:3px 5px; border:1px solid #d8c9ad; border-radius:6px; font:inherit; background:#fff; }
+  input[type=checkbox] { width:16px; height:16px; accent-color:var(--wine); }
+  footer { display:flex; justify-content:space-between; align-items:center; padding:8px 18px 14px; }
+  #saved { color:#3f8f80; font-size:12px; opacity:0; transition:opacity .3s; }
+  button { font:inherit; padding:4px 14px; border:1px solid var(--gold); border-radius:14px; background:#fff; cursor:pointer; }
+  button:hover { background:var(--wine); color:#fbf7ef; }
+</style>
+</head>
+<body>
+<main>
+  <h2>Character</h2>
+  <label class="row"><span>Character</span><select id="character"></select></label>
+  <label class="row"><span>Size<small>sticker height, or Live2D width (pt)</small></span><input id="size" type="number" min="80" max="600" step="10"></label>
+
+  <h2>Motion</h2>
+  <label class="row"><span>Hop on alerts</span><input id="hops" type="checkbox"></label>
+  <label class="row"><span>Calm motion<small>soft breathing only</small></span><input id="calm" type="checkbox"></label>
+  <label class="row"><span>Speech lines<small>CrossPet Claude says a line now and then</small></span><input id="lines" type="checkbox"></label>
+
+  <h2>Updates and alerts</h2>
+  <label class="row"><span>Update every (s)</span><input id="interval" type="number" min="1" max="60" step="1"></label>
+  <label class="row"><span>Notifications muted</span><input id="muted" type="checkbox"></label>
+  <label class="row"><span>Hide bubble when quiet</span><input id="quiet_bubble" type="checkbox"></label>
+
+  <h2>Handoff reminder</h2>
+  <label class="row"><span>Remind me to hand off a session</span><input id="handoff_on" type="checkbox"></label>
+  <label class="row"><span>when its context is over (k tokens)</span><input id="handoff_ctx_k" type="number" min="50" max="2000" step="50"></label>
+  <label class="row"><span>and it has been idle for (min)</span><input id="handoff_idle_min" type="number" min="1" max="600" step="5"></label>
+</main>
+<footer><span id="saved">Saved</span><button id="done">Done</button></footer>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const FIELDS = ["character", "size", "hops", "calm", "lines", "interval", "muted", "quiet_bubble",
+                  "handoff_on", "handoff_ctx_k", "handoff_idle_min"];
+  let sizes = {};
+  function fill(s) {
+    if (!$("character").options.length)
+      for (const c of s.characters) $("character").add(new Option(c.label, c.id));
+    sizes = s.sizes || {};
+    for (const f of FIELDS) {
+      const el = $(f);
+      if (el.type === "checkbox") el.checked = !!s[f]; else el.value = s[f];
+    }
+  }
+  function collect() {
+    const o = {};
+    for (const f of FIELDS) {
+      const el = $(f);
+      o[f] = el.type === "checkbox" ? el.checked : (el.type === "number" ? Number(el.value) : el.value);
+    }
+    return o;
+  }
+  let timer = 0;
+  function save(changed) {
+    const o = collect();
+    if (changed === "character") o.size = sizes[o.character];   // each character keeps its own size
+    window.pywebview.api.save_settings(o).then((s) => {
+      fill(s);
+      $("saved").style.opacity = 1; clearTimeout(timer); timer = setTimeout(() => ($("saved").style.opacity = 0), 1200);
+    });
+  }
+  for (const f of FIELDS) $(f).addEventListener("change", () => save(f));
+  $("done").onclick = () => window.pywebview.api.close_settings();
+  window.addEventListener("pywebviewready", () => window.pywebview.api.get_settings().then(fill));
+</script>
+</body>
+</html>

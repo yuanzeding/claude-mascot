@@ -1,0 +1,8 @@
+Claude character art and lines in this folder (*.webp resized to 360 px height; character.json as published):
+
+CrossPet (github.com/lokicorvus/crosspet, commit 6e98970f6ff9b44e8ac85215241cabcd78f67d92, characters/claude/)
+by lokicorvus and CrossPet contributors. Character design: the community Claude娘 design
+(copper-orange long hair, orange flower hair ornament, book).
+
+License: CC BY-NC-SA 4.0 (see LICENSE). Non-commercial use only; adaptations must keep the same license.
+Fan work, not affiliated with Anthropic. "Claude" is a trademark of Anthropic.

@@ -18,6 +18,7 @@ export const EXPRESSION = {
   ctx_high: "gloom",
   night: "sleepy",
   ack: "smile",
+  handoff: "shy",
 };
 
 // One-shot clips (Idle, Blink, Nod, Shake, Talk) played when an alert arrives.
@@ -26,6 +27,7 @@ export const CLIP = {
   needs_input: null,
   job_done: "nod",
   job_failed: "shake",
+  handoff: "nod",
 };
 
 export function stateKey(s) {

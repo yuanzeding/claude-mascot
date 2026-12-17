@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Claude Code hook for the desktop mascot (runs where Claude Code runs).
 
-Registered in ~/.claude/settings.json for UserPromptSubmit, PostToolUse (async),
-Stop, Notification and SessionEnd. Reads the hook JSON on stdin, updates
+Registered in ~/.claude/settings.json (by install_hooks.py, all async) for UserPromptSubmit,
+PreToolUse, PostToolUse, PostToolUseFailure, PreCompact, Stop, Notification and SessionEnd. Reads the hook JSON on stdin, updates
   state/sessions/<session_id>.json   (status, title, token counts)
 and appends alerts (turn finished / needs input) to state/events.jsonl.
 
@@ -25,7 +25,7 @@ SESS = os.path.join(STATE, "sessions")
 EVENTS = os.path.join(STATE, "events.jsonl")
 LOCK = os.path.join(STATE, ".lock")
 MAX_EVENTS = 500
-POSTTOOL_MIN_INTERVAL = 15.0  # s; PostToolUse refreshes at most this often
+POSTTOOL_MIN_INTERVAL = 15.0  # s; tool events rescan the transcript at most this often
 
 
 def _atomic_write(path, obj):
@@ -158,6 +158,37 @@ def add_event(ev):
         pass
 
 
+# What Claude is doing, from the tool it is about to run (CrossPet-style activity).
+TOOL_KIND = {
+    "Read": "reading", "Grep": "reading", "Glob": "reading", "LS": "reading", "NotebookRead": "reading",
+    "Skill": "reading", "ToolSearch": "thinking", "TodoWrite": "thinking",
+    "Edit": "writing", "Write": "writing", "MultiEdit": "writing", "NotebookEdit": "writing",
+    "Bash": "running", "BashOutput": "running", "KillShell": "running", "KillBash": "running",
+    "Monitor": "running", "TaskStop": "running",
+    "WebSearch": "web", "WebFetch": "web",
+    "Task": "delegating", "Agent": "delegating", "SendMessage": "delegating", "Workflow": "delegating",
+    "AskUserQuestion": "asking", "ExitPlanMode": "asking",
+}
+TOOL_EVENTS = ("PreToolUse", "PostToolUse", "PostToolUseFailure", "PreCompact")
+
+
+def tool_kind(name):
+    if name in TOOL_KIND:
+        return TOOL_KIND[name]
+    low = (name or "").lower()
+    if any(w in low for w in ("fetch", "search", "browser", "web")):
+        return "web"
+    return "working"
+
+
+def activity_of(ev, hin):
+    """The activity an event starts, or None to leave it (or clear it on Stop)."""
+    if ev == "PreToolUse":
+        return "delegating" if hin.get("agent_id") else tool_kind(hin.get("tool_name", ""))
+    return {"PostToolUse": "thinking", "PostToolUseFailure": "error", "PreCompact": "compacting",
+            "UserPromptSubmit": "thinking", "Notification": "asking"}.get(ev)
+
+
 def main():
     try:
         hin = json.load(sys.stdin)
@@ -171,27 +202,34 @@ def main():
     with open(LOCK, "a") as lk:
         fcntl.flock(lk, fcntl.LOCK_EX)
         st = _load(spath, {})
-        if ev == "PostToolUse" and now - st.get("updated", 0) < POSTTOOL_MIN_INTERVAL:
-            return
         st["session_id"] = sid
         st["cwd"] = hin.get("cwd") or st.get("cwd")
         st.setdefault("started", now)
-        if hin.get("agent_type"):
-            st["agent_type"] = hin.get("agent_type")
+        st.pop("agent_type", None)
         transcript = hin.get("transcript_path") or st.get("transcript")
         st["transcript"] = transcript
-        update_tokens(st, transcript)
+
+        act = activity_of(ev, hin)
+        if act:
+            st["activity"] = {"kind": act, "tool": hin.get("tool_name"), "t": now}
+        elif ev in ("Stop", "SessionEnd"):
+            st.pop("activity", None)
+
+        # token counts: every non-tool event; tool events at most every POSTTOOL_MIN_INTERVAL s
+        if ev not in TOOL_EVENTS or now - st.get("scanned", 0) >= POSTTOOL_MIN_INTERVAL:
+            update_tokens(st, transcript)
+            st["scanned"] = now
         st["updated"] = now
 
         label = st.get("title") or os.path.basename(st.get("cwd") or "") or sid[:8]
-        if ev in ("UserPromptSubmit", "PostToolUse"):
+        if ev == "UserPromptSubmit" or ev in TOOL_EVENTS:
             st["status"] = "working"
         elif ev == "Stop":
             st["status"] = "finished"
             add_event({"id": time.time_ns(), "t": now, "kind": "finished", "session": sid,
                        "title": label, "cwd": st.get("cwd"),
                        "text": st.get("last_text", "")[:200],
-                       "context": st["tokens"]["context"]})
+                       "context": st.get("tokens", {}).get("context", 0)})
         elif ev == "Notification":
             st["status"] = "needs_input"
             add_event({"id": time.time_ns(), "t": now, "kind": "needs_input", "session": sid,

@@ -12,7 +12,15 @@ import time
 CFG = os.path.expanduser("~/.claude_mascot.json")
 IS_MAC = sys.platform == "darwin"
 KIND_LABEL = {"finished": "Done", "needs_input": "Needs you", "job_done": "Job done",
-              "job_failed": "Job FAILED"}
+              "job_failed": "Job FAILED", "handoff": "Handoff?"}
+# what Claude is doing (from the hooks' PreToolUse etc.), as shown in the bubble
+ACT_LABEL = {"thinking": "thinking…", "reading": "reading files", "writing": "editing files",
+             "running": "running commands", "web": "searching the web",
+             "delegating": "subagents at work", "compacting": "compacting context",
+             "error": "hit an error", "asking": "asking you", "working": "working"}
+QUOTA_LABEL = {"five_hour": "5h", "seven_day": "wk", "spend_limit": "spend"}
+ACTIVITY_FRESH_S = 600    # an activity older than this is not shown
+QUOTA_FRESH_S = 6 * 3600  # nor a quota reading older than this
 ART_CREDIT = ("素材：Claude大小姐的日记本（github.com/opsCar/claude-daxiaojie-assets）\n"
               "角色设定：ZipZipPipe（胖次狐）· 设定图：lmy414/ai-chan-sheets\n"
               "CC BY-NC-SA 4.0 — non-commercial use only. Fan work, not affiliated with Anthropic.")
@@ -96,11 +104,19 @@ class DemoPoller(Poller):
                    "title": "Demo session", "cwd": "/demo",
                    "text": "This is what an alert looks like."}]
         ctx = [120000, 380000, 650000, 870000][(k // 2) % 4]
+        acts = ["thinking", "reading", "writing", "running", "web", "delegating", "compacting", "error"]
         return {"now": now, "today_total": 1.2e6 + k * 1e4, "last_id": k, "events": ev,
+                "quota": {"t": now, "limits": [
+                    {"kind": "five_hour", "percentUsed": (k * 7) % 100, "resetsAt": None},
+                    {"kind": "seven_day", "percentUsed": 23}]},
                 "sessions": [{"session": "demo", "title": "Demo session", "cwd": "/demo",
-                              "status": "working" if k % 2 else "finished", "updated": now,
+                              "status": "working" if k % 3 else "finished", "updated": now,
+                              "activity": acts[k % len(acts)], "activity_t": now,
                               "context": ctx, "total": 3e6, "output": 4e4, "subagents": 0,
-                              "today": 9e5, "model": "demo"}],
+                              "today": 9e5, "model": "demo"},
+                             {"session": "demo-idle", "title": "Long idle session", "cwd": "/demo",
+                              "status": "finished", "updated": now - 41 * 60, "context": 450000,
+                              "total": 9e6, "output": 1e5, "subagents": 0, "today": 1e6}],
                 "jobs": [{"label": "demo-job", "log": "/demo/log", "state": "running"}]}
 
 
@@ -110,6 +126,9 @@ class Book:
     def __init__(self, args, muted=False):
         self.args, self.muted = args, muted
         self.snap, self.err, self.last_ok, self.pending = None, None, 0.0, []
+        # handoff reminder: a session with a big context that has been idle a while
+        self.handoff_on, self.handoff_ctx, self.handoff_idle = True, 400000, 40 * 60
+        self.handoff_seen = {}   # session -> its 'updated' when last reminded (persisted by the app)
 
     def take(self, d):
         self.snap, self.err, self.last_ok = d, None, time.time()
@@ -123,6 +142,7 @@ class Book:
             if not old or (e["kind"] != old[-1]["kind"]
                            and not (old[-1]["kind"] == "finished" and e["kind"] == "needs_input")):
                 self.notify(e)
+        self.check_handoff(d)
         keep = []
         for p in self.pending:  # the user already answered that session
             s = sess.get(p.get("session"))
@@ -130,6 +150,65 @@ class Book:
                 continue
             keep.append(p)
         self.pending = keep[-30:]
+
+    def check_handoff(self, d):
+        """Alert once per idle stretch when a session's context is big and it has sat idle."""
+        if not self.handoff_on:
+            return
+        now = d.get("now") or time.time()   # the host's clock, like 'updated'
+        for s in d.get("sessions", []):
+            if s.get("status") not in ("finished", "needs_input"):
+                continue
+            up = s.get("updated") or now
+            idle = now - up
+            if (s.get("context") or 0) < self.handoff_ctx or idle < self.handoff_idle:
+                continue
+            sid = s.get("session")
+            if self.handoff_seen.get(sid) == up:
+                continue
+            self.handoff_seen[sid] = up
+            e = {"id": "handoff-%s-%d" % (sid, up), "t": time.time(), "kind": "handoff",
+                 "session": sid, "title": s.get("title") or "session", "cwd": s.get("cwd"),
+                 "text": "ctx %s, idle %d min: time for a handoff?" % (fmt(s.get("context")), idle // 60)}
+            self.pending = [p for p in self.pending if p.get("session") != sid] + [e]
+            self.notify(e)
+
+    def quota(self):
+        """[(label, percent)] of the fresh rate-limit windows, from the quota mod."""
+        q = (self.snap or {}).get("quota") or {}
+        now = (self.snap or {}).get("now") or time.time()
+        if not q.get("limits") or now - (q.get("t") or 0) > QUOTA_FRESH_S:
+            return []
+        out = []
+        for l in q["limits"]:
+            reset = l.get("resetsAt")
+            if reset:
+                try:
+                    import datetime
+                    ts = datetime.datetime.fromisoformat(reset.replace("Z", "+00:00")).timestamp()
+                    if ts < now:
+                        continue   # that window has reset since the reading
+                except ValueError:
+                    pass
+            out.append((QUOTA_LABEL.get(l["kind"], l["kind"]), l.get("percentUsed") or 0))
+        return out
+
+    def quota_max(self):
+        return max([p for _, p in self.quota()] or [0])
+
+    def activity(self):
+        """What the most recently active working session is doing, or None."""
+        snap = self.snap or {}
+        now = snap.get("now") or time.time()
+        for s in snap.get("sessions", []):   # newest first
+            if s.get("status") == "working":
+                if s.get("activity") and now - (s.get("activity_t") or 0) < ACTIVITY_FRESH_S:
+                    return s["activity"]
+                return None
+        return None
+
+    def strained(self):
+        return self.ctx_frac() >= 0.8 or self.quota_max() >= 90
 
     def notify(self, e):
         if self.muted or self.args.demo:
@@ -173,15 +252,24 @@ class Book:
             return ("%s: %s" % (KIND_LABEL.get(e["kind"], e["kind"]), e.get("title") or ""),
                     e.get("text") or e.get("cwd") or "")
         ss = self.snap.get("sessions", [])
-        l1 = "ctx %s · today %s" % (fmt(self.ctx()), fmt(self.snap.get("today_total")))
+        q = self.quota()
+        today = fmt(self.snap.get("today_total"))
+        if q:
+            l1 = "ctx %s · %s" % (fmt(self.ctx()), " · ".join("%s %g%%" % x for x in q))
+        else:
+            l1 = "ctx %s · today %s" % (fmt(self.ctx()), today)
         nw = sum(s.get("status") == "working" for s in ss)
         nj = sum(j.get("state") == "running" for j in self.snap.get("jobs", []))
         parts = []
         if nw:
-            parts.append("%d working" % nw)
+            parts.append(ACT_LABEL.get(self.activity() or "working", "working"))
+            if nw > 1:
+                parts.append("%d sessions" % nw)
         if nj:
             parts.append("%d job%s running" % (nj, "s" if nj > 1 else ""))
-        return l1, " · ".join(parts) or "all quiet"
+        if not parts:
+            parts = ["all quiet"] + (["today %s" % today] if q else [])
+        return l1, " · ".join(parts)
 
     def details_text(self):
         s = self.snap or {}
@@ -191,11 +279,16 @@ class Book:
             time.strftime("%H:%M:%S", time.localtime(self.last_ok)) if self.last_ok else "never")]
         if self.err:
             out.append("last error: %s" % self.err)
-        out += ["", "%-12s %7s %7s %7s %6s  %s" % ("status", "context", "total", "today", "age", "session")]
+        q = self.quota()
+        if q:
+            out.append("plan usage: " + "   ".join("%s %g%%" % x for x in q))
+        out += ["", "%-12s %-11s %7s %7s %7s %6s  %s" % ("status", "doing", "context", "total", "today",
+                                                         "age", "session")]
         for x in s.get("sessions", []):
             age = now - (x.get("updated") or now)
-            out.append("%-12s %7s %7s %7s %6s  %s  [%s]" % (
-                x.get("status"), fmt(x.get("context")), fmt(x.get("total")), fmt(x.get("today")),
+            out.append("%-12s %-11s %7s %7s %7s %6s  %s  [%s]" % (
+                x.get("status"), (x.get("activity") or "") if x.get("status") == "working" else "",
+                fmt(x.get("context")), fmt(x.get("total")), fmt(x.get("today")),
                 "%dm" % (age / 60) if age >= 60 else "%ds" % age,
                 short(x.get("title") or x.get("session", "")[:8], 44),
                 os.path.basename(x.get("cwd") or "")))
@@ -239,7 +332,8 @@ def resolve_remote(args):
 def add_common_args(ap, here):
     ap.add_argument("--host", help="ssh host or alias of the machine running Claude Code "
                     "(needed once; remembered in %s)" % CFG)
-    ap.add_argument("--interval", type=float, default=10, help="poll interval in s (default 10)")
+    ap.add_argument("--interval", type=float, default=None,
+                    help="poll interval in s (default 3; remembered, also in Settings)")
     ap.add_argument("--remote-python", help="python on that host (default: python3; remembered)")
     ap.add_argument("--remote-script", help="mascot_status.py on that host "
                     "(default: ~/.claude/mascot/mascot_status.py; remembered)")

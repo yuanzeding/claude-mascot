@@ -120,6 +120,8 @@ def snapshot(since=0):
             "model": st.get("model"), "context": tok.get("context", 0),
             "total": tok.get("total", 0), "output": tok.get("output", 0),
             "subagents": tok.get("subagents", 0), "today": tok.get("days", {}).get(today, 0),
+            "activity": (st.get("activity") or {}).get("kind"),
+            "activity_t": (st.get("activity") or {}).get("t"),
         })
     sessions.sort(key=lambda s: -(s["updated"] or 0))
     events = []
@@ -137,7 +139,8 @@ def snapshot(since=0):
     last_id = events[-1]["id"] if events else max(since, 1)
     if since == 0:  # first poll: don't replay history as alerts
         events = []
-    return {"now": now, "today_total": today_total, "sessions": sessions,
+    quota = _load(os.path.join(STATE, "quota.json"), None)  # written by the mascot-quota mod
+    return {"now": now, "today_total": today_total, "sessions": sessions, "quota": quota,
             "events": events[-50:], "last_id": last_id,
             "jobs": [j for j in jobs if j.get("state") not in ("done", "failed")
                      or now - j.get("finished", 0) < 3600]}
@@ -151,9 +154,12 @@ def fmt(n):
 def text():
     s = snapshot()
     print("today: %s tokens" % fmt(s["today_total"]))
+    q = s.get("quota") or {}
+    if q.get("limits"):
+        print("quota: " + "  ".join("%s %s%%" % (l["kind"], l["percentUsed"]) for l in q["limits"]))
     for x in s["sessions"]:
-        print("  [%-11s] ctx %6s  total %6s  %s" % (x["status"], fmt(x["context"]),
-                                                    fmt(x["total"]), x["title"][:60]))
+        print("  [%-11s] ctx %6s  total %6s  %-10s %s" % (x["status"], fmt(x["context"]), fmt(x["total"]),
+                                                         x.get("activity") or "", x["title"][:60]))
     for j in s["jobs"]:
         print("  [job %-7s] %s  (%s)" % (j.get("state", "running"), j["label"], j["log"]))
 

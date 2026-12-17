@@ -110,11 +110,7 @@ addEventListener("pointerup", (e) => {
 // --- right-click menu
 const MENU = () => [
   ["Sessions…", "details"], ["Acknowledge all", "ack_all"], ["Refresh now", "refresh"], null,
-  [(muted ? "✓ " : "") + "Mute notifications", "toggle_mute"],
-  [(hops ? "✓ " : "") + "Hop on alerts", "toggle_hops"],
-  [(calm ? "✓ " : "") + "Calm motion", "toggle_calm"],
-  [(quietBubble ? "✓ " : "") + "Hide bubble when quiet", "toggle_quiet"],
-  ["Switch to chibi", "switch_character"], ["About the character…", "about"], null, ["Quit", "quit"],
+  ["Settings…", "settings"], ["About the character…", "about"], null, ["Quit", "quit"],
 ];
 function hideMenu() { $("menu").style.display = "none"; }
 addEventListener("contextmenu", (e) => {
@@ -127,10 +123,6 @@ addEventListener("contextmenu", (e) => {
       hideMenu();
       if (!api()) return;
       api()[item[1]]().then((r) => {
-        if (item[1] === "toggle_mute") muted = !!r;
-        if (item[1] === "toggle_hops") hops = !!r;
-        if (item[1] === "toggle_calm") calm = !!r;
-        if (item[1] === "toggle_quiet") { quietBubble = !!r; if (state) render(state); }
         if (item[1] === "ack_all" && r) { window.mascot.ack(); window.mascot.update(r); }
       });
     };

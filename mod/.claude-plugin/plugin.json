@@ -1,0 +1,5 @@
+{
+  "name": "mascot-quota",
+  "version": "0.1.0",
+  "description": "Saves the plan's 5-hour and weekly rate-limit usage for the claude-mascot desktop pet"
+}

@@ -6,8 +6,11 @@ or remove them. Run it on the machine where Claude Code runs:
     python3 install_hooks.py --uninstall   # remove
 
 The hooks run mascot_hook.py from this folder with this Python, in the background
-(async), on UserPromptSubmit, PostToolUse, Stop, Notification and SessionEnd.
-Re-running replaces earlier mascot hooks; other hooks and settings are kept.
+(async), on UserPromptSubmit, PreToolUse, PostToolUse, PostToolUseFailure, PreCompact,
+Stop, Notification and SessionEnd. The mascot-quota mod (mod/, which saves the plan's
+5-hour and weekly usage) is loaded by adding its folder to CLAUDE_CODE_PLUGIN_DIRS in
+the settings' env block; --no-mod leaves that out.
+Re-running replaces earlier mascot entries; other hooks and settings are kept.
 A backup of the settings file is written next to it first.
 """
 import argparse
@@ -19,7 +22,10 @@ import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-EVENTS = ["UserPromptSubmit", "PostToolUse", "Stop", "Notification", "SessionEnd"]
+EVENTS = ["UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "PreCompact",
+          "Stop", "Notification", "SessionEnd"]
+TOOL_EVENTS = {"PreToolUse", "PostToolUse", "PostToolUseFailure"}
+MOD = os.path.join(HERE, "mod")
 MARK = "mascot_hook.py"
 
 
@@ -28,6 +34,7 @@ def main():
     ap.add_argument("--settings", default=os.path.expanduser("~/.claude/settings.json"))
     ap.add_argument("--python", default=sys.executable, help="python that runs the hook")
     ap.add_argument("--uninstall", action="store_true")
+    ap.add_argument("--no-mod", action="store_true", help="do not load the quota mod")
     a = ap.parse_args()
 
     s = {}
@@ -56,11 +63,24 @@ def main():
         cmd = "%s %s" % (shlex.quote(a.python), shlex.quote(os.path.join(HERE, "mascot_hook.py")))
         for ev in EVENTS:
             group = {"hooks": [{"type": "command", "command": cmd, "timeout": 30, "async": True}]}
-            if ev == "PostToolUse":
+            if ev in TOOL_EVENTS:
                 group = dict(matcher="*", **group)
             hooks.setdefault(ev, []).append(group)
     if not hooks:
         del s["hooks"]
+
+    # the quota mod: one folder in CLAUDE_CODE_PLUGIN_DIRS (others there are kept)
+    env = s.setdefault("env", {})
+    dirs = [d for d in env.get("CLAUDE_CODE_PLUGIN_DIRS", "").split(os.pathsep)
+            if d and os.path.normpath(os.path.expanduser(d)) != MOD]
+    if not a.uninstall and not a.no_mod:
+        dirs.append(MOD)
+    if dirs:
+        env["CLAUDE_CODE_PLUGIN_DIRS"] = os.pathsep.join(dirs)
+    else:
+        env.pop("CLAUDE_CODE_PLUGIN_DIRS", None)
+    if not env:
+        del s["env"]
 
     os.makedirs(os.path.dirname(a.settings), exist_ok=True)
     tmp = a.settings + ".tmp"
@@ -74,6 +94,8 @@ def main():
         print("installed mascot hooks for %s in %s%s" % (", ".join(EVENTS), a.settings,
               " (replaced %d old)" % removed if removed else ""))
         print("hook command: %s" % cmd)
+        if not a.no_mod:
+            print("quota mod: %s (via CLAUDE_CODE_PLUGIN_DIRS)" % MOD)
         print("Running Claude Code sessions pick this up after /hooks or a restart.")
 
 

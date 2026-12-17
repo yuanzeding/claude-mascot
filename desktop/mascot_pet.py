@@ -2,11 +2,13 @@
 """Claude 大小姐 as a live desktop mascot for your Claude Code sessions.
 
 A frameless, transparent, always-on-top window (pywebview, Safari's WebKit on a
-Mac) shows Claude 大小姐 and a status bubble. Two characters (switch in the
-right-click menu; the choice is remembered):
+Mac) shows Claude 大小姐 and a status bubble. Three characters (Settings… in the
+right-click menu; every setting is remembered):
   chibi  (default) animated Q版 stickers: breathing, sway, lean toward the mouse,
          bobbing while Claude works, hops on alerts, crossfades between stickers.
          Art: Claude大小姐的日记本, CC BY-NC-SA 4.0 (chibi/ATTRIBUTION.txt).
+  crosspet CrossPet's chibi Claude (CC BY-NC-SA 4.0, crosspet/ATTRIBUTION.txt), with a pose
+         for each thing Claude does, blinking, greetings, festival outfits and lines.
   live2d the rigged PSD2Live model (blinks, gaze, lip sync, expressions). Every few
 seconds it asks the host over ssh for the snapshot written by the Claude Code
 hooks there (~/.claude/mascot/mascot_status.py):
@@ -30,7 +32,7 @@ PSD2Live, MIT. Fan work, not affiliated with Anthropic.
     python mascot_pet.py                     # later runs remember the host
     python mascot_pet.py --demo              # fake data, no ssh
     python mascot_pet.py --size 130          # smaller chibi (default 160)
-    python mascot_pet.py --character live2d  # the Live2D model
+    python mascot_pet.py --character crosspet  # or live2d; also in Settings
     python mascot_pet.py --diagnose          # check pywebview, model, ssh
 """
 import argparse
@@ -92,7 +94,7 @@ class _Handler(http.server.SimpleHTTPRequestHandler):
         super().__init__(*a, directory=HERE, **kw)
 
     def do_GET(self):  # serve only the page and the model, nothing else in this folder
-        if not self.path.startswith(("/web/", "/live2d/", "/chibi/")) or ".." in self.path:
+        if not self.path.startswith(("/web/", "/live2d/", "/chibi/", "/crosspet/")) or ".." in self.path:
             self.send_error(404)
             return
         super().do_GET()
@@ -106,7 +108,7 @@ class _Handler(http.server.SimpleHTTPRequestHandler):
 
 
 def start_server():
-    _Handler.extensions_map = dict(_Handler.extensions_map, **{".wasm": "application/wasm",
+    _Handler.extensions_map = dict(_Handler.extensions_map, **{".wasm": "application/wasm", ".webp": "image/webp",
                                                                ".js": "text/javascript",
                                                                ".p2lrt": "application/octet-stream"})
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
@@ -132,8 +134,23 @@ def cursor_reader():
 
 
 # ---------------------------------------------------------------- JS bridge
+CHARACTERS = [("chibi", "Q版 Claude大小姐 (stickers)"), ("crosspet", "CrossPet Claude (stickers)"),
+              ("live2d", "Claude 大小姐 Live2D")]
+DEFAULT_SIZE = {"chibi": 160, "crosspet": 170, "live2d": 300}
+SIZE_LIMITS = (80, 600)
+DEFAULTS = {"hops": True, "calm": False, "lines": True, "muted": False, "quiet_bubble": False,
+            "interval": 3, "handoff_on": True, "handoff_ctx_k": 400, "handoff_idle_min": 40}
+CREDITS = {
+    "chibi": ART_CREDIT,
+    "crosspet": ("CrossPet Claude: art and lines from CrossPet (github.com/lokicorvus/crosspet, "
+                 "characters/claude/), by lokicorvus and CrossPet contributors.\n"
+                 "Design: the community Claude娘 design. CC BY-NC-SA 4.0, non-commercial use only.\n"
+                 "Fan work, not affiliated with Anthropic."),
+}
+
+
 class Api:
-    """Methods callable from the page as window.pywebview.api.<name>()."""
+    """Methods callable from the pages as window.pywebview.api.<name>()."""
 
     def __init__(self, app):
         self._app = app
@@ -141,7 +158,7 @@ class Api:
     def ready(self):
         a = self._app
         a.page_ready = True
-        return {"settings": a.settings(), "state": a.state()}
+        return {"settings": a.page_settings(), "state": a.state()}
 
     def click(self):
         a = self._app
@@ -158,49 +175,39 @@ class Api:
         self._app.poller.wake.set()
         return True
 
-    def toggle_mute(self):
-        a = self._app
-        a.book.muted = not a.book.muted
-        a.cfg["muted"] = a.book.muted
-        save_cfg(a.cfg)
-        return a.book.muted
-
-    def toggle_hops(self):
-        a = self._app
-        a.cfg["hops"] = not a.cfg.get("hops", True)
-        save_cfg(a.cfg)
-        return a.cfg["hops"]
-
-    def toggle_calm(self):
-        a = self._app
-        a.cfg["calm"] = not a.cfg.get("calm", False)
-        save_cfg(a.cfg)
-        return a.cfg["calm"]
-
-    def toggle_quiet(self):
-        a = self._app
-        a.cfg["quiet_bubble"] = not a.cfg.get("quiet_bubble", False)
-        save_cfg(a.cfg)
-        return a.cfg["quiet_bubble"]
-
     def details(self):
         self._app.show_text("Claude sessions on %s" % self._app.args.host, self._app.book.details_text(),
                             "details")
         return True
 
-    def switch_character(self):
-        self._app.switch()
+    def settings(self):
+        self._app.open_settings()
+        return True
+
+    def get_settings(self):
+        return self._app.settings_view()
+
+    def save_settings(self, values):
+        self._app.apply_settings(values)
+        return self._app.settings_view()
+
+    def close_settings(self):
+        w = self._app.settings_window
+        self._app.settings_window = None
+        if w is not None:
+            w.destroy()
         return True
 
     def about(self):
-        if self._app.character == "chibi":
-            self._app.show_text("About the art", ART_CREDIT, "about")
+        a = self._app
+        if a.character in CREDITS:
+            a.show_text("About the art", CREDITS[a.character], "about")
             return True
         terms = ""
         p = os.path.join(LIVE2D, "使用條款.md")
         if os.path.exists(p):
             terms = open(p, encoding="utf-8").read()
-        self._app.show_text("About the character", (
+        a.show_text("About the character", (
             "Claude 大小姐 Live2D model: %s\n"
             "Player p2l.js / p2l_runtime.wasm: PSD2Live, MIT license.\n"
             "Fan work, not affiliated with Anthropic.\n\n%s" % (MODEL_PAGE, terms)), "about")
@@ -218,51 +225,128 @@ class App:
         self.cfg = load_cfg()
         if args.reset_pos:
             self.cfg.pop("live2d_pos", None)
+        # command-line options are remembered, as if set in Settings
         if args.no_hops:
             self.cfg["hops"] = False
-            save_cfg(self.cfg)
         if args.calm:
             self.cfg["calm"] = True
-            save_cfg(self.cfg)
-        self.book = Book(args, muted=self.cfg.get("muted", args.no_sound))
+        if args.no_sound:
+            self.cfg["muted"] = True
+        if args.interval and not args.demo:
+            self.cfg["interval"] = args.interval
+        self.character = args.character or self.cfg.get("character", "chibi")
+        if self.character not in DEFAULT_SIZE:
+            self.character = "chibi"
+        if args.size:
+            self.cfg["size_" + self.character] = args.size
+        save_cfg(self.cfg)
+        self.args.interval = 4 if args.demo else self.get("interval")
+        self.book = Book(args, muted=self.get("muted"))
+        self.book.handoff_seen = dict(self.cfg.get("handoff_seen", {}))
+        self.apply_book_settings()
         self.q = queue.Queue()
         self.poller = (DemoPoller if args.demo else Poller)(args, self.q)
         self.page_ready, self.running = False, True
-        self.text_windows = {}
+        self.text_windows, self.settings_window = {}, None
         self.cursor = cursor_reader()
-        self.character = args.character or self.cfg.get("character", "chibi")
         self.layout()
+
+    # ---- settings
+    def get(self, key):
+        return self.cfg.get(key, DEFAULTS.get(key))
+
+    def size_of(self, character):
+        return int(self.cfg.get("size_" + character) or DEFAULT_SIZE[character])
+
+    def apply_book_settings(self):
+        self.book.muted = bool(self.get("muted"))
+        self.book.handoff_on = bool(self.get("handoff_on"))
+        self.book.handoff_ctx = int(self.get("handoff_ctx_k")) * 1000
+        self.book.handoff_idle = int(self.get("handoff_idle_min")) * 60
+
+    def page_settings(self):
+        return {"muted": self.get("muted"), "quietBubble": self.get("quiet_bubble"),
+                "hops": self.get("hops"), "calm": self.get("calm"), "lines": self.get("lines")}
+
+    def settings_view(self):
+        v = {k: self.get(k) for k in DEFAULTS}
+        v.update(character=self.character, size=self.size,
+                 characters=[{"id": c, "label": l} for c, l in CHARACTERS],
+                 sizes={c: self.size_of(c) for c in DEFAULT_SIZE})
+        return v
+
+    def apply_settings(self, v):
+        def num(key, lo, hi, cast=int):
+            try:
+                return max(lo, min(hi, cast(v[key])))
+            except (KeyError, TypeError, ValueError):
+                return self.get(key)
+        for key in ("hops", "calm", "lines", "muted", "quiet_bubble", "handoff_on"):
+            if key in v:
+                self.cfg[key] = bool(v[key])
+        self.cfg["interval"] = num("interval", 1, 60, float)
+        self.cfg["handoff_ctx_k"] = num("handoff_ctx_k", 50, 2000)
+        self.cfg["handoff_idle_min"] = num("handoff_idle_min", 1, 600)
+        character = v.get("character", self.character)
+        if character not in DEFAULT_SIZE:
+            character = self.character
+        size = v.get("size") or self.size_of(character)
+        try:
+            self.cfg["size_" + character] = max(SIZE_LIMITS[0], min(SIZE_LIMITS[1], int(size)))
+        except (TypeError, ValueError):
+            pass
+        save_cfg(self.cfg)
+        if not self.args.demo and self.args.interval != self.cfg["interval"]:
+            self.args.interval = self.cfg["interval"]
+            self.poller.wake.set()
+        self.apply_book_settings()
+        if character != self.character or self.size_of(character) != self.size:
+            self.set_character(character)
+        else:
+            self.js("window.mascot && window.mascot.settings(%s)" % json.dumps(self.page_settings()))
 
     def layout(self):
         """Window size, page URL path and her head position for the current character."""
-        if self.character == "chibi":
-            self.size = int(self.args.size or 160)
-            self.W = max(220, self.size + 60)
+        self.size = self.size_of(self.character)
+        if self.character in ("chibi", "crosspet"):
+            ratio = 1.15 if self.character == "crosspet" else 1.0
+            self.W = max(220, int(self.size * ratio) + 40)
             self.H = BUBBLE_H + self.size + 24
-            self.head = (self.W / 2, BUBBLE_H + 24 + self.size * 0.45)
-            self.page = "/web/chibi.html?size=%d" % self.size
+            self.head = (self.W / 2, BUBBLE_H + 24 + self.size * 0.4)
+            self.page = "/web/sprite.html?set=%s&size=%d" % (self.character, self.size)
         else:
-            self.size = int(self.args.size or 300)
             self.W, self.H = self.size, BUBBLE_H + int(round(self.size * 4 / 3))
             self.head = (self.W / 2, BUBBLE_H + self.size * 4 / 3 * 0.17)
             self.page = "/web/pet.html"
 
-    def switch(self):
-        self.character = "live2d" if self.character == "chibi" else "chibi"
-        if self.character == "live2d" and not model_ok():
+    def set_character(self, character):
+        if character == "live2d" and not model_ok():
             fetch_model()
-        self.cfg["character"] = self.character
+        self.character = self.cfg["character"] = character
         save_cfg(self.cfg)
-        self.args.size = None   # each character uses its own default size
         self.layout()
         self.page_ready = False
         self.window.resize(self.W, self.H)
         self.window.load_url(self.base_url + self.page)
 
-    def settings(self):
-        return {"muted": self.book.muted, "quietBubble": self.cfg.get("quiet_bubble", False),
-                "hops": self.cfg.get("hops", True), "calm": self.cfg.get("calm", False)}
+    def open_settings(self):
+        if self.settings_window is not None:
+            try:
+                self.settings_window.show()
+                return
+            except Exception:
+                self.settings_window = None
+        w = self.webview.create_window("Mascot settings", self.base_url + "/web/settings.html",
+                                       js_api=Api(self), width=400, height=600, on_top=True)
+        self.settings_window = w
+        try:
+            def gone():
+                self.settings_window = None
+            w.events.closed += gone
+        except Exception:
+            pass
 
+    # ---- state for the pages
     def state(self):
         b = self.book
         mood = b.mood()
@@ -271,8 +355,10 @@ class App:
             e = b.pending[0]
             alert = {"id": e.get("id"), "kind": e.get("kind"), "title": e.get("title"), "text": e.get("text")}
         h = time.localtime().tm_hour
+        strained = b.strained()
         return {"mood": mood, "alert": alert, "lines": list(b.bubble_lines(mood)), "ctx": b.ctx_frac(),
-                "pending": len(b.pending), "night": h >= 23 or h < 6, "ctxHigh": b.ctx_frac() >= 0.8}
+                "pending": len(b.pending), "night": h >= 23 or h < 6, "activity": b.activity(),
+                "strained": strained, "ctxHigh": strained, "quota": b.quota()}
 
     def js(self, code):
         try:
@@ -291,26 +377,29 @@ class App:
                 return
             except Exception:
                 self.text_windows.pop(key, None)
-        w = self.webview.create_window(title, html=page, width=860, height=460, on_top=True)
+        w = self.webview.create_window(title, html=page, width=900, height=460, on_top=True)
         self.text_windows[key] = w
         try:
             w.events.closed += lambda: self.text_windows.pop(key, None)
         except Exception:
             pass
 
-    def save_pos(self):
+    def save_cfg_now(self):
         try:
             self.cfg["live2d_pos"] = [int(self.window.x), int(self.window.y)]
-            save_cfg(self.cfg)
         except Exception:
             pass
+        seen = sorted(self.book.handoff_seen.items(), key=lambda kv: kv[1] or 0)[-50:]
+        self.cfg["handoff_seen"] = dict(seen)
+        save_cfg(self.cfg)
 
     def quit(self):
         self.running = False
-        self.save_pos()
-        for w in list(self.text_windows.values()):
+        self.save_cfg_now()
+        for w in list(self.text_windows.values()) + [self.settings_window]:
             try:
-                w.destroy()
+                if w is not None:
+                    w.destroy()
             except Exception:
                 pass
         self.window.destroy()
@@ -322,7 +411,7 @@ class App:
             self.window.events.loaded.wait(30)
         except Exception:
             time.sleep(3)
-        last_state, last_pos_save, last_details = 0.0, time.time(), 0.0
+        last_state, last_save, last_details = 0.0, time.time(), 0.0
         while self.running:
             got = False
             try:
@@ -350,9 +439,9 @@ class App:
                     self.js("window.mascot && window.mascot.look(%.0f,%.0f)" % (cx - hx, cy - hy))
                 except Exception:
                     pass
-            if now - last_pos_save > 15:
-                last_pos_save = now
-                self.save_pos()
+            if now - last_save > 15:
+                last_save = now
+                self.save_cfg_now()
             time.sleep(0.1)
 
     def run(self):
@@ -371,8 +460,8 @@ class App:
             resizable=False, frameless=True, transparent=True, on_top=True, easy_drag=False,
             background_color="#FFFFFF")
         print("[mascot] %s character, window %dx%d at +%s+%s; polling %s every %gs. Ctrl-C here to quit." % (
-            self.character, self.W, self.H, x, y, "demo data" if self.args.demo else self.args.host, self.args.interval),
-            flush=True)
+            self.character, self.W, self.H, x, y, "demo data" if self.args.demo else self.args.host,
+            self.args.interval), flush=True)
         self.webview.start(self.loop, debug=self.args.debug)
 
 
@@ -383,17 +472,23 @@ def diagnose(args):
         print("OK   pywebview %s" % getattr(webview, "__version__", "?"))
     except Exception as e:
         print("FAIL pywebview not importable (%s) -> pip install pywebview" % e)
-    n = len([f for f in os.listdir(os.path.join(HERE, "chibi")) if f.endswith(".png")]) \
-        if os.path.isdir(os.path.join(HERE, "chibi")) else 0
-    print("%s chibi stickers: %d" % ("OK  " if n else "MISSING", n))
+    for folder, ext in (("chibi", ".png"), ("crosspet", ".webp")):
+        d = os.path.join(HERE, folder)
+        n = len([f for f in os.listdir(d) if f.endswith(ext)]) if os.path.isdir(d) else 0
+        print("%s %s pictures: %d" % ("OK  " if n else "MISSING", folder, n))
     print("%s Live2D model files in %s%s" % ("OK  " if model_ok() else "--  ", LIVE2D,
                                               "" if model_ok() else " (downloaded when you switch to it)"))
     if IS_MAC:
         print("%s global cursor (AppKit)" % ("OK  " if cursor_reader() else "FAIL"))
     print("...  ssh %s" % args.host)
     try:
+        args.interval = args.interval or 3
         d = Poller(args, queue.Queue()).fetch()
-        print("OK   ssh + status: %d sessions" % len(d.get("sessions", [])))
+        q = d.get("quota") or {}
+        print("OK   ssh + status: %d sessions; plan usage %s" % (
+            len(d.get("sessions", [])),
+            ", ".join("%s %s%%" % (l["kind"], l["percentUsed"]) for l in q.get("limits", [])) or
+            "not reported (quota mod not installed, or no subscription limits)"))
     except Exception as e:
         print("FAIL ssh: %s" % e)
 
@@ -401,21 +496,17 @@ def diagnose(args):
 def main():
     ap = argparse.ArgumentParser(description="Claude 大小姐 desktop mascot")
     add_common_args(ap, HERE)
-    ap.add_argument("--character", choices=["chibi", "live2d"], default=None,
-                    help="chibi (default; or the last one chosen in the menu) or live2d")
+    ap.add_argument("--character", choices=list(DEFAULT_SIZE), default=None,
+                    help="chibi (default), crosspet or live2d; remembered, also in Settings")
     ap.add_argument("--size", type=int, default=None,
-                    help="chibi: sticker height (default 160); live2d: window width (default 300)")
-    ap.add_argument("--no-hops", action="store_true",
-                    help="no hopping on alerts (remembered; turn back on in the menu)")
-    ap.add_argument("--calm", action="store_true",
-                    help="calm motion: gentle breathing only (remembered; turn off in the menu)")
-    ap.add_argument("--fetch-model", action="store_true", help="(re)download the model package")
+                    help="sticker height, or Live2D window width (remembered per character)")
+    ap.add_argument("--no-hops", action="store_true", help="no hopping on alerts (remembered)")
+    ap.add_argument("--calm", action="store_true", help="calm motion: gentle breathing only (remembered)")
+    ap.add_argument("--fetch-model", action="store_true", help="(re)download the Live2D model package")
     ap.add_argument("--diagnose", action="store_true", help="check setup and exit")
     ap.add_argument("--debug", action="store_true", help="pywebview debug mode (web inspector)")
     args = ap.parse_args()
     resolve_remote(args)
-    if args.demo:
-        args.interval = 4
     character = args.character or load_cfg().get("character", "chibi")
     if args.fetch_model or (character == "live2d" and not model_ok()):
         fetch_model()

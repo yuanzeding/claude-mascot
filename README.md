@@ -3,33 +3,45 @@
 A desktop mascot for [Claude Code](https://claude.com/claude-code). A small animated
 Claude 大小姐 (fan character) sits on your desktop and shows:
 
-- the context size of your latest session and the tokens used today, with a context bar
-- an alert, with a macOS notification, when a session finishes a turn, needs your
-  input, or a detached job you registered finishes or dies
+- **what Claude is doing right now**: thinking, reading files, editing, running
+  commands, searching the web, delegating to subagents, compacting context, an error,
+  asking you. Each has its own pose.
+- your **plan usage**: the 5-hour and weekly rate-limit windows, as Claude Code reports
+  them, plus the context size of your latest session, with a context bar
+- **alerts**, with a macOS notification, when a session finishes a turn, needs your
+  input, a detached job you registered finishes or dies, or a big session has been
+  idle long enough that a handoff is due
 
 It works when Claude Code runs on another machine, such as a server you ssh into. The
-desktop app polls that machine over ssh.
+desktop app polls that machine over ssh every few seconds.
 
 > Fan project. Not affiliated with or endorsed by Anthropic. "Claude" is a trademark of Anthropic.
 
 ## How it works
 
 ```
-machine running Claude Code                       your desktop (macOS)
----------------------------                       --------------------
-Claude Code hooks ─▶ mascot_hook.py               desktop/mascot_pet.py
-                       │ token counts, alerts       │  every 10 s:
-                       ▼                            │  ssh host python3 mascot_status.py
-                     state/  ◀── mascot_status.py ◀─┘
-                                 (+ watched jobs)   ▼
-                                                  transparent always-on-top window
-                                                  (pywebview), animated character
+machine running Claude Code                          your desktop (macOS)
+---------------------------                          --------------------
+Claude Code hooks ─▶ mascot_hook.py                  desktop/mascot_pet.py
+   (prompt, tool start/end/failure,  │ activity,       │  every 3 s:
+    compaction, stop, notification)  │ tokens, alerts  │  ssh host python3 mascot_status.py
+mod/ (mascot-quota) ─────────────────┤ plan usage      │
+                                     ▼                 │
+                                   state/ ◀── mascot_status.py (+ watched jobs)
+                                                       ▼
+                                                     transparent always-on-top window
+                                                     (pywebview), animated character
 ```
 
-- `mascot_hook.py` reads each session's transcript incrementally and records the
-  context size, the total and today's tokens (including subagents), and alerts.
-- `mascot_status.py` prints a JSON snapshot for the desktop app. It also keeps a
-  watch list of detached jobs (see below).
+- `mascot_hook.py` runs on Claude Code's hook events. It records what each session is
+  doing and reads its transcript incrementally for the context size, the total and
+  today's tokens (including subagents). It also records alerts.
+- `mod/` is a small Claude Code mod (`mascot-quota`). It saves the rate-limit windows
+  that Claude Code itself reports (`session.measure`) to `state/quota.json`. It reads no
+  credentials. Off a subscription there are no windows, and the bubble shows today's
+  tokens instead.
+- `mascot_status.py` prints a JSON snapshot for the desktop app and keeps a watch list
+  of detached jobs.
 - Nothing is sent anywhere except over your own ssh connection. `state/` stays on the
   Claude Code machine and is git-ignored.
 
@@ -42,10 +54,14 @@ git clone https://github.com/yuanzeding/claude-mascot.git ~/.claude/mascot
 python3 ~/.claude/mascot/install_hooks.py
 ```
 
-The installer adds async hooks (UserPromptSubmit, PostToolUse, Stop, Notification,
-SessionEnd) to `~/.claude/settings.json`. It backs up the file first, keeps your other
-settings, and can be re-run safely. `--uninstall` removes the hooks. Running sessions
-pick up the hooks after `/hooks` or a restart.
+The installer adds async hooks to `~/.claude/settings.json`: UserPromptSubmit,
+PreToolUse, PostToolUse, PostToolUseFailure, PreCompact, Stop, Notification and
+SessionEnd. It also adds the quota mod's folder to `CLAUDE_CODE_PLUGIN_DIRS` in the
+settings' `env` block (`--no-mod` leaves that out).
+
+It backs up the settings first and keeps your other settings. It can be re-run safely,
+and `--uninstall` removes everything it added. Running sessions pick up the hooks after
+`/hooks` or a restart; the mod loads in new sessions.
 
 The default location `~/.claude/mascot` is what the desktop app expects. If you clone
 somewhere else, pass `--remote-script` to the desktop app.
@@ -62,45 +78,56 @@ python3 ~/claude-mascot/desktop/mascot_pet.py --host myserver  # first real run
 `--host` is an ssh alias that works without a password prompt (key-based; check with
 `ssh myserver true`). It is remembered in `~/.claude_mascot.json`, so later runs only
 need `python3 ~/claude-mascot/desktop/mascot_pet.py`. `--remote-python` and
-`--remote-script` are remembered the same way.
+`--remote-script` are remembered the same way. `--diagnose` checks pywebview, the
+pictures, ssh and whether plan usage is reported.
 
 Requirements: Python 3.8+ and `pywebview`. Developed on macOS, where pywebview uses
 Safari's WebKit and `osascript` sends the notifications. Other systems may work but are
 untested.
 
-To update, run `git pull` in both clones.
+To update, run `git pull` in both clones. On the Claude Code machine, re-run
+`install_hooks.py` when the release notes say the hooks changed.
 
 ## Using it
 
 - **Drag** to move her. The position is remembered.
 - **Click** her to dismiss the alert shown. With no alert, she reacts.
 - **Click the bubble** to open the session list.
-- **Right-click** for the menu: sessions, acknowledge all, refresh, mute notifications,
-  *Hop on alerts*, *Calm motion* (soft breathing only), hide the bubble when quiet,
-  switch character, about, quit.
+- **Right-click** for the menu: sessions, acknowledge all, refresh, **Settings…**, about,
+  quit.
 
-| State | Chibi stickers (rotating) |
-|---|---|
-| idle | tea, reading, diary, headphones… (sleepy late at night) |
-| Claude working | typing, quill writing, thinking, magnifier, coffee |
-| turn finished | cheer, victory flag, thumbs up, medal… |
-| needs your input | waving, pointing at you, megaphone, clock… |
-| job done / failed | clap, gift, sparkle thanks / panic, collapse, cry, facepalm |
-| context ≥ 80 % | sweat, melting, flopped over |
-| host unreachable | asleep at the desk |
+**Settings…** changes apply at once and are remembered:
 
-Options: `--size 130` (smaller chibi, default 160), `--no-hops`, `--calm`, `--no-sound`,
-`--character live2d`, `--interval 10`, `--reset-pos`, `--diagnose` (checks pywebview,
-files and ssh).
+- character and size
+- hop on alerts; calm motion (soft breathing only); speech lines
+- update interval (default 3 s); mute notifications; hide the bubble when quiet
+- handoff reminder: on or off, the context threshold (default 400k tokens) and the
+  idle time (default 40 min)
 
 ### Characters
 
-- **chibi** (default): Q版 stickers, animated in the browser with breathing, sway, a
-  lean toward the mouse, bobbing while Claude works, hops on alerts and crossfades.
-- **live2d**: a rigged model with blinking, gaze following, lip sync and expressions.
-  It is downloaded on first use from its
-  [original release](https://github.com/Isha70852/zeroToHeroHandBook/releases/tag/claude-ojousama-v2)
-  into `desktop/live2d/` (git-ignored). It is not part of this repository.
+| | |
+|---|---|
+| **chibi** (default) | Q版 Claude大小姐 stickers, animated: breathing, sway, a lean toward the mouse, bobbing while Claude works, hops on alerts, crossfades |
+| **crosspet** | CrossPet's chibi Claude: a pose for every activity, blinking, time-of-day greetings, festival outfits, and short lines in her bubble |
+| **live2d** | a rigged model with blinking, gaze following, lip sync and expressions. Downloaded on first use from its [original release](https://github.com/Isha70852/zeroToHeroHandBook/releases/tag/claude-ojousama-v2) into `desktop/live2d/` (git-ignored), not part of this repository |
+
+| Claude is… | chibi | crosspet |
+|---|---|---|
+| thinking | thinking cloud | thinking |
+| reading / searching code | magnifier, book | reading |
+| editing files | typing, quill | writing |
+| running commands | coffee jitters | running |
+| on the web | binoculars | searching |
+| running subagents | passing a note | delegating |
+| compacting context | melting | packing a suitcase |
+| hitting an error | facepalm | oops, dizzy |
+| done / needs you | cheer, flag… / wave, megaphone… | proud / asking |
+| due for a handoff | letter | holding a parcel |
+| idle, context ≥ 80 % or a limit ≥ 90 % | sweat, melt | tired, swamped |
+
+Options: `--character chibi|crosspet|live2d`, `--size N`, `--interval S`, `--no-hops`,
+`--calm`, `--no-sound`, `--reset-pos`, `--diagnose`. All are remembered.
 
 ### Alerts for detached jobs
 
@@ -118,14 +145,20 @@ the log.
 
 ## Licenses and credits
 
-- **Code**: MIT (see `LICENSE`).
+- **Code**: MIT (see `LICENSE`). Following Claude's activity and showing the plan
+  quota are ideas from [CrossPet](https://github.com/lokicorvus/crosspet) (MIT), written
+  anew here.
 - **Chibi art** (`desktop/chibi/`): resized from
   [Claude大小姐的日记本 / claude-daxiaojie-assets](https://github.com/opsCar/claude-daxiaojie-assets).
   Character design: ZipZipPipe（胖次狐）; reference sheets:
   [lmy414/ai-chan-sheets](https://github.com/lmy414/ai-chan-sheets).
-  **CC BY-NC-SA 4.0**, non-commercial use only; adaptations keep the same license.
-  See `desktop/chibi/ATTRIBUTION.txt` and `desktop/chibi/LICENSE`. The MIT license
-  does not apply to the art.
+  **CC BY-NC-SA 4.0**.
+- **CrossPet Claude** (`desktop/crosspet/`): art and lines from
+  [CrossPet](https://github.com/lokicorvus/crosspet) `characters/claude/`, by lokicorvus
+  and CrossPet contributors, after the community Claude娘 design. **CC BY-NC-SA 4.0**.
+- Both art sets are for non-commercial use only, and adaptations must keep the same
+  license; see each folder's `ATTRIBUTION.txt` and `LICENSE`. The MIT license does not
+  apply to the art.
 - **Live2D model**: not included. Its own terms (使用條款.md, downloaded with it) allow
   personal, non-commercial use and changes, and forbid redistributing the unmodified
   model files. Its player (`p2l.js`, `p2l_runtime.wasm`) is PSD2Live, MIT.
