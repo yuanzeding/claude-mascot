@@ -98,7 +98,9 @@ addEventListener("pointerup", (e) => {
   down = null;
   if (moved > 5 || $("menu").contains(e.target)) return;
   hideMenu();
-  if (state && state.pending > 0 && api()) {
+  if (state && state.pending > 0 && api() && $("bubble").contains(e.target)) {
+    api().open_message();                                  // read it in full first; dismiss from there
+  } else if (state && state.pending > 0 && api()) {
     api().click().then((s) => { if (s) { window.mascot.ack(); window.mascot.update(s); } });
   } else if ($("stage").contains(e.target)) {
     reactAt(e);

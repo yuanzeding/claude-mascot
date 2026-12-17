@@ -26,6 +26,7 @@ EVENTS = os.path.join(STATE, "events.jsonl")
 LOCK = os.path.join(STATE, ".lock")
 MAX_EVENTS = 500
 POSTTOOL_MIN_INTERVAL = 15.0  # s; tool events rescan the transcript at most this often
+MAX_TEXT = 4000  # characters of Claude's last message kept for the alert (read in full from the bubble)
 
 
 def _atomic_write(path, obj):
@@ -89,7 +90,7 @@ def scan_file(path, fst, is_main):
         if is_main:
             for blk in m.get("content") or []:
                 if isinstance(blk, dict) and blk.get("type") == "text" and blk.get("text", "").strip():
-                    fst["last_text"] = blk["text"].strip()[:300]
+                    fst["last_text"] = blk["text"].strip()[:MAX_TEXT]
         u = m.get("usage")
         mid = m.get("id") or d.get("requestId")
         if not u or mid in recent:
@@ -228,13 +229,13 @@ def main():
             st["status"] = "finished"
             add_event({"id": time.time_ns(), "t": now, "kind": "finished", "session": sid,
                        "title": label, "cwd": st.get("cwd"),
-                       "text": st.get("last_text", "")[:200],
+                       "text": st.get("last_text", "")[:MAX_TEXT],
                        "context": st.get("tokens", {}).get("context", 0)})
         elif ev == "Notification":
             st["status"] = "needs_input"
             add_event({"id": time.time_ns(), "t": now, "kind": "needs_input", "session": sid,
                        "title": label, "cwd": st.get("cwd"),
-                       "text": (hin.get("message") or "Claude is waiting for you")[:200]})
+                       "text": (hin.get("message") or "Claude is waiting for you")[:MAX_TEXT]})
         elif ev == "SessionEnd":
             st["status"] = "ended"
         _atomic_write(spath, st)

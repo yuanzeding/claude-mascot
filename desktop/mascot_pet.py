@@ -19,8 +19,9 @@ hooks there (~/.claude/mascot/mascot_status.py):
     when a session finishes a turn, needs your input, or a watched job ends
   * her eyes follow your mouse; while Claude works she looks down, reading
 
-Mouse: drag = move; click = dismiss the alert shown (with no alert she reacts);
-click on the bubble = session list; right-click = menu.
+Mouse: drag = move; click her = dismiss the alert shown (with no alert she reacts);
+click the bubble = read the alert in full (with no alert: the session list);
+right-click = menu.
 
 Setup (once):  pip install pywebview
 The live2d character downloads its model package (about 4 MB) on first use from
@@ -53,7 +54,7 @@ import zipfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from mascot_core import (Book, DemoPoller, Poller, add_common_args, load_cfg,  # noqa: E402
-                         save_cfg, IS_MAC, ART_CREDIT, resolve_remote)
+                         save_cfg, IS_MAC, ART_CREDIT, KIND_LABEL, resolve_remote)
 
 LIVE2D = os.path.join(HERE, "live2d")
 MODEL_PAGE = "https://github.com/Isha70852/zeroToHeroHandBook/releases/tag/claude-ojousama-v2"
@@ -205,6 +206,25 @@ class Api:
     def ack_all(self):
         self._app.book.pending = []
         return self._app.state()
+
+    def open_message(self):
+        """Show the alert in the bubble in full, in its own window (dismissed from there)."""
+        a = self._app
+        if a.book.pending:
+            a.show_message(a.book.pending[0])
+        return True
+
+    def dismiss(self, alert_id):
+        """Dismiss one alert by id (from the message window) and close that window."""
+        a = self._app
+        a.book.pending = [p for p in a.book.pending if str(p.get("id")) != str(alert_id)]
+        a.close_text("message")
+        a.js("window.mascot && (window.mascot.ack(), window.mascot.update(%s))" % json.dumps(a.state()))
+        return True
+
+    def close_message(self):
+        self._app.close_text("message")
+        return True
 
     def refresh(self):
         self._app.poller.wake.set()
@@ -420,6 +440,50 @@ class App:
             w.events.closed += lambda: self.text_windows.pop(key, None)
         except Exception:
             pass
+
+    def show_message(self, e):
+        import html as _html
+        esc = lambda x: _html.escape(str(x or ""))
+        when = time.strftime("%H:%M", time.localtime(e.get("t") or time.time()))
+        page = """<html><head><meta charset="utf-8"><style>
+  body { margin:0; background:#fbf7ef; color:#3e2c28; font:13px -apple-system,"Helvetica Neue","PingFang TC",sans-serif; }
+  header { padding:12px 16px 6px; } h1 { font-size:15px; margin:0 0 3px; } small { color:#8a7a70; }
+  pre { margin:0; padding:10px 16px; white-space:pre-wrap; word-wrap:break-word; font:13px/1.45 inherit;
+        -webkit-user-select:text; user-select:text; max-height:calc(100vh - 120px); overflow:auto; }
+  footer { position:fixed; bottom:0; left:0; right:0; padding:10px 16px; background:#fbf7ef; text-align:right;
+           border-top:1px solid #e8dcc6; }
+  button { font:inherit; padding:4px 14px; margin-left:8px; border:1px solid #b9924c; border-radius:14px;
+           background:#fff; cursor:pointer; } button:hover { background:#7d2f3f; color:#fbf7ef; }
+</style></head><body>
+<header><h1>%s: %s</h1><small>%s · %s</small></header>
+<pre>%s</pre>
+<footer><button onclick="pywebview.api.close_message()">Close</button>
+<button onclick='pywebview.api.dismiss(%s)'>Dismiss</button></footer>
+</body></html>""" % (esc(KIND_LABEL.get(e.get("kind"), e.get("kind"))), esc(e.get("title")), when,
+                     esc(e.get("cwd")), esc(e.get("text")), esc(json.dumps(str(e.get("id")))))
+        w = self.text_windows.get("message")
+        if w is not None:
+            try:
+                w.load_html(page)
+                w.show()
+                return
+            except Exception:
+                self.text_windows.pop("message", None)
+        w = self.webview.create_window("Claude: %s" % KIND_LABEL.get(e.get("kind"), ""), html=page,
+                                       js_api=Api(self), width=560, height=420, on_top=True)
+        self.text_windows["message"] = w
+        try:
+            w.events.closed += lambda: self.text_windows.pop("message", None)
+        except Exception:
+            pass
+
+    def close_text(self, key):
+        w = self.text_windows.pop(key, None)
+        if w is not None:
+            try:
+                w.destroy()
+            except Exception:
+                pass
 
     def save_cfg_now(self):
         try:

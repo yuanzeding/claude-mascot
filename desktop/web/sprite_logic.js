@@ -4,9 +4,16 @@
 export const ACTIVITIES = new Set(["working", "thinking", "reading", "writing", "running", "web",
   "delegating", "compacting", "error", "asking"]);
 export const ALERTS = new Set(["finished", "needs_input", "job_done", "job_failed", "handoff"]);
-// calm states change sticker every ROTATE_MS; alerts keep theirs until answered
-export const CALM = new Set(["idle", "night", "strained", "offline", "working"]);
-export const ROTATE_MS = 45000;
+// Pictures change within a state too: a long activity every ~18 s, a calm state every
+// ~40 s; an alert keeps its picture until answered. A picture shown in the last
+// RECENT changes is not picked again while the pool has others.
+export const CALM = new Set(["idle", "night", "strained", "offline"]);
+export const RECENT = 4;
+export function rotateMs(key) {
+  if (ACTIVITIES.has(key)) return 18000;
+  if (CALM.has(key)) return 40000;
+  return Infinity;
+}
 export const MIN_SHOW_MS = 2500;   // a working sticker stays at least this long (tools change fast)
 
 // The pool key for a state from Python: {mood, alert, activity, strained, night}.
@@ -21,9 +28,10 @@ export function spriteKey(s, pools) {
   return "idle";
 }
 
-// The pool for a key on a date (festival outfits join the idle pool).
+// The pool for a key on a date (festival outfits and seasonal pictures join the idle pool).
 export function poolFor(set, key, date = new Date()) {
-  const pool = set.pools[key] || set.pools.idle;
+  let pool = set.pools[key] || set.pools.idle;
+  if (key === "idle" && set.seasonal) pool = [...pool, ...set.seasonal(date)];
   if (key === "idle" && set.festival) {
     const f = set.festival(date);
     if (f) return [f, f, ...pool];
@@ -31,11 +39,15 @@ export function poolFor(set, key, date = new Date()) {
   return pool;
 }
 
-// Pick a sticker of a pool, avoiding the current one when there is a choice.
-export function choose(pool, current, rand = Math.random) {
-  const options = pool.length > 1 ? pool.filter((n) => n !== current) : pool;
-  const list = options.length ? options : pool;
-  return list[Math.floor(rand() * list.length) % list.length];
+// Pick a sticker of a pool, avoiding the recently shown ones (`recent`: newest last;
+// a string is taken as just the current one) while the pool has others.
+export function choose(pool, recent = [], rand = Math.random) {
+  const seen = typeof recent === "string" ? [recent] : recent;
+  const uniq = [...new Set(pool)];
+  let options = pool.filter((n) => !seen.slice(-Math.min(RECENT, uniq.length - 1)).includes(n));
+  if (!options.length) options = pool.filter((n) => n !== seen[seen.length - 1]);
+  if (!options.length) options = pool;
+  return options[Math.floor(rand() * options.length) % options.length];
 }
 
 // May the sticker switch from key `from` (shown since `shownMs` ago) to key `to` now?

@@ -91,8 +91,9 @@ To update, run `git pull` in both clones. On the Claude Code machine, re-run
 ## Using it
 
 - **Drag** to move her. The position is remembered.
-- **Click** her to dismiss the alert shown. With no alert, she reacts.
-- **Click the bubble** to open the session list.
+- **Click the bubble** to read the alert in full, in its own window, and dismiss it
+  there. With no alert, it opens the session list.
+- **Click** her to dismiss the alert at once. With no alert, she reacts.
 - **Right-click** for the menu: sessions, acknowledge all, refresh, **Settings…**, about,
   quit.
 
@@ -118,7 +119,7 @@ To update, run `git pull` in both clones. On the Claude Code machine, re-run
 | thinking | thinking cloud | thinking | Clawd 9000 |
 | reading / searching code | magnifier, book | reading | Clawdlock Holmes |
 | editing files | typing, quill | writing | Bug Claught |
-| running commands | coffee jitters | running | on the barbie |
+| running commands | swatting bugs, big button | running | on the barbie |
 | on the web | binoculars | searching | Clawdlock Holmes |
 | running subagents | passing a note | delegating | Clawdin Hood |
 | compacting context | melting | packing a suitcase | melting |
@@ -126,6 +127,11 @@ To update, run `git pull` in both clones. On the Claude Code machine, re-run
 | done / needs you | cheer, flag… / wave, megaphone… | proud / asking | deal with it… / Uncle Clawd |
 | due for a handoff | letter | holding a parcel | Definitely Not Clawd |
 | idle, context ≥ 80 % or a limit ≥ 90 % | sweat, melt | tired, swamped | fire, melting |
+
+Each state has several pictures, and they change while the state lasts: every ~18 s
+during a long activity, every ~40 s when idle, with no repeats among the last few. The
+chibi idle set also follows the seasons (snowman in winter, petals in spring, a fan in
+summer, leaves in autumn).
 
 Options: `--character chibi|crosspet|clawd|live2d`, `--size N`, `--interval S`, `--no-hops`,
 `--calm`, `--no-sound`, `--reset-pos`, `--diagnose`. All are remembered.

@@ -4,7 +4,7 @@
 // window.mascot.settings(o) when Settings change. She follows what Claude is doing,
 // breathes, sways, leans toward the mouse, hops on alerts and crossfades between stickers.
 import { SETS, lineKey } from "./sprite_sets.js";
-import { spriteKey, poolFor, choose, maySwitch, motionKind, motion, leanFromOffset, CALM, ROTATE_MS, ALERTS }
+import { spriteKey, poolFor, choose, maySwitch, motionKind, motion, leanFromOffset, rotateMs, ALERTS }
   from "./sprite_logic.js";
 
 const $ = (id) => document.getElementById(id);
@@ -21,6 +21,7 @@ const opt = { quietBubble: false, hops: true, calm: false, lines: true };
 let react = null;                         // {key, until, hopFrom}
 let curKey = null, keySince = -1e9, curName = null, changedAt = -1e9, nextRotate = 0;
 let alertSince = 0, alertId = null, sayUntil = 0, nextBlink = 0;
+const recent = [];                        // last pictures shown, newest last
 let lean = 0, leanTarget = 0, lastLook = 0;
 let front = $("imgA"), back = $("imgB");
 let lines = {};
@@ -50,6 +51,7 @@ function say(text, ms = 3500) {
 function show(name) {
   if (name === curName) return;
   curName = name; changedAt = performance.now();
+  recent.push(name); if (recent.length > 8) recent.shift();
   const b = back;
   b.onload = () => { b.style.opacity = 1; front.style.opacity = 0; back = front; front = b; };
   b.src = set.src(name);
@@ -68,12 +70,12 @@ function pickSticker(now) {
   const key = effectiveKey(now);
   if (curKey === null || (key !== curKey && maySwitch(curKey, key, now - keySince))) {
     curKey = key; keySince = now;
-    show(choose(poolOf(key), curName));
-    nextRotate = now + ROTATE_MS * (0.8 + 0.4 * Math.random());
+    show(choose(poolOf(key), recent));
+    nextRotate = now + rotateMs(key) * (0.8 + 0.4 * Math.random());
     if (react && react.say) say(lineFor(curName));
-  } else if (key === curKey && CALM.has(key) && now >= nextRotate) {
-    show(choose(poolOf(key), curName));
-    nextRotate = now + ROTATE_MS * (0.8 + 0.4 * Math.random());
+  } else if (key === curKey && now >= nextRotate) {
+    show(choose(poolOf(key), recent));
+    nextRotate = now + rotateMs(key) * (0.8 + 0.4 * Math.random());
     if (key === "idle" && Math.random() < 0.25) say(lineFor(curName));   // a little idle chatter
   }
   // blink: some poses have a closed-eyes frame
@@ -134,7 +136,9 @@ addEventListener("pointerup", (e) => {
   down = null;
   if (moved > 5 || $("menu").contains(e.target)) return;
   hideMenu();
-  if (state && state.pending > 0 && api()) {
+  if (state && state.pending > 0 && api() && $("bubble").contains(e.target)) {
+    api().open_message();                                  // read it in full first; dismiss from there
+  } else if (state && state.pending > 0 && api()) {
     api().click().then((s) => { if (s) { window.mascot.ack(); window.mascot.update(s); } });
   } else if ($("stage").contains(e.target)) {
     setReact("poke", 2400, { hop: true, talk: true });   // she is happy to be noticed

@@ -1,4 +1,4 @@
-Sticker art in this folder (chibi_*.png, resized to 340 px (2x) from chibi-reply-480/):
+Sticker art in this folder (chibi_*.webp, resized to 340 px (2x) and saved as WebP from chibi-reply-480/):
 
 素材：Claude大小姐的日记本（github.com/opsCar/claude-daxiaojie-assets）· 角色设定：ZipZipPipe（胖次狐）· 设定图：lmy414/ai-chan-sheets · CC BY-NC-SA 4.0
 
