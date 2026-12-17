@@ -1,0 +1,7 @@
+Sticker art in this folder (chibi_*.png, resized to 340 px (2x) from chibi-reply-480/):
+
+素材：Claude大小姐的日记本（github.com/opsCar/claude-daxiaojie-assets）· 角色设定：ZipZipPipe（胖次狐）· 设定图：lmy414/ai-chan-sheets · CC BY-NC-SA 4.0
+
+Art: "Claude大小姐的日记本" (github.com/opsCar/claude-daxiaojie-assets); character design ZipZipPipe (胖次狐); reference sheets lmy414/ai-chan-sheets.
+License: CC BY-NC-SA 4.0 (see LICENSE). Non-commercial use only; adaptations must keep the same license.
+Fan work, not affiliated with Anthropic.

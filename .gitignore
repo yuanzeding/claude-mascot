@@ -1,0 +1,8 @@
+# runtime state written by the hooks (session titles, Claude's last messages): never commit
+state/
+# Live2D model package, downloaded at runtime; its terms forbid redistributing it
+desktop/live2d/
+__pycache__/
+*.pyc
+*.tmp*
+.DS_Store
