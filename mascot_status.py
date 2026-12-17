@@ -9,6 +9,7 @@
 A watched job fires a "job_done" alert once MARKER appears in the last 64 kB
 of LOG. With --pid-file, it fires "job_failed" if the PID is gone and the
 marker never appeared; with --fail, it fires "job_failed" when REGEX matches.
+Run from a Claude Code session, the job remembers that session (the alert links to it).
 """
 import json
 import os
@@ -86,6 +87,7 @@ def check_jobs():
             with open(EVENTS, "a") as f:
                 f.write(json.dumps({"id": time.time_ns(), "t": now,
                                     "kind": "job_done" if state == "done" else "job_failed",
+                                    "job": j["label"], "session": j.get("session"),
                                     "title": j["label"], "cwd": os.path.dirname(j["log"]),
                                     "text": last[0][:200]}) + "\n")
     if changed:
@@ -116,7 +118,8 @@ def snapshot(since=0):
             continue
         sessions.append({
             "session": st.get("session_id"), "title": st.get("title") or "",
-            "cwd": st.get("cwd"), "status": st.get("status"), "updated": st.get("updated"),
+            "cwd": st.get("cwd"), "root": st.get("root") or st.get("cwd"), "entry": st.get("entry"),
+            "status": st.get("status"), "updated": st.get("updated"),
             "model": st.get("model"), "context": tok.get("context", 0),
             "total": tok.get("total", 0), "output": tok.get("output", 0),
             "subagents": tok.get("subagents", 0), "today": tok.get("days", {}).get(today, 0),
@@ -173,6 +176,8 @@ def watch(args):
             label, log, marker = args[1], os.path.abspath(args[2]), args[3]
             j = {"label": label, "log": log, "marker": marker, "added": time.time(),
                  "state": "running"}
+            if os.environ.get("CLAUDE_CODE_SESSION_ID"):   # run from a Claude session: link the job to it
+                j["session"] = os.environ["CLAUDE_CODE_SESSION_ID"]
             rest = args[4:]
             if "--pid-file" in rest:
                 j["pid_file"] = os.path.abspath(rest[rest.index("--pid-file") + 1])

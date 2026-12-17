@@ -10,7 +10,8 @@ Claude 大小姐 (fan character) sits on your desktop and shows:
   them, plus the context size of your latest session, with a context bar
 - **alerts**, with a macOS notification, when a session finishes a turn, needs your
   input, or a big session has been idle long enough that a handoff is due. One click
-  takes you to that Claude session in VS Code
+  takes you to that Claude session in VS Code, in the window that holds it. Watched
+  background jobs that end show up as quiet alerts, without a notification
 
 It works when Claude Code runs on another machine, such as a server you ssh into. The
 desktop app polls that machine over ssh every few seconds.
@@ -95,9 +96,16 @@ To update, run `git pull` in both clones. On the Claude Code machine, re-run
   the Claude session open (through the Claude Code extension's
   `vscode://anthropic.claude-code/open?session=…` link), and the alert is cleared. With
   no alert, she reacts.
+- **The right window.** VS Code hands that link to the window you used last. So the
+  mascot first brings forward the window that has the session's folder open, using
+  VS Code's `code` command and VS Code's own list of folders it has opened (so a
+  Remote-SSH window is matched exactly), and then sends the link. If `code` is not
+  found (`--diagnose` checks), the link goes to the last-used window as before. The
+  folder is where the session started; a folder not open in any window opens a new one.
 - **Click the bubble** to read the alert in full, in its own window, with **Go to
-  session** and **Dismiss**. With no alert, it opens the session list, which has an
-  **Open** button on each session.
+  session** and **Dismiss**. Below it, the other waiting alerts are listed (sessions
+  first, then finished jobs), each with Read, Go and Dismiss. With no alert, it opens
+  the session list, which has an **Open** button on each session.
 - **Notifications** open the session too when
   [terminal-notifier](https://github.com/julienXX/terminal-notifier) is installed
   (`brew install terminal-notifier`). Without it they still show, but clicking one does
@@ -110,8 +118,9 @@ To update, run `git pull` in both clones. On the Claude Code machine, re-run
 - character and size
 - hop on alerts; calm motion (soft breathing only); speech lines
 - update interval (default 3 s); mute notifications; hide the bubble when quiet
-- which editor opens sessions (VS Code, VS Code Insiders, Cursor); alerts for watched
-  jobs (off by default)
+- which editor opens sessions (VS Code, VS Code Insiders, Cursor); whether to find the
+  session's window first (on by default); notifications for watched jobs (off by
+  default: a finished job is a silent alert)
 - handoff reminder: on or off, the context threshold (default 400k tokens) and the
   idle time (default 40 min)
 
@@ -149,8 +158,11 @@ Options: `--character chibi|crosspet|clawd|live2d`, `--size N`, `--interval S`, 
 ### Watched detached jobs
 
 Hooks only see Claude Code itself. To follow a background job (`nohup`, `at`, …),
-register its log and completion marker on the Claude Code machine. It then shows in the
-session list; turn on *Alerts for watched jobs* in Settings to be alerted as well:
+register its log and completion marker on the Claude Code machine. It shows in the
+session list while it runs. When it ends, it becomes a quiet alert in the bubble and the
+alert window (no sound, no notification; turn on *Notifications for watched jobs* in
+Settings for those). Registered from inside a Claude Code session, the job remembers
+that session, so its alert has a **Go** button to it:
 
 ```bash
 python3 ~/.claude/mascot/mascot_status.py watch add <label> <logfile> ALLDONE --pid-file <job.pid>

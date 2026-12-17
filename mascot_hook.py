@@ -205,6 +205,11 @@ def main():
         st = _load(spath, {})
         st["session_id"] = sid
         st["cwd"] = hin.get("cwd") or st.get("cwd")
+        # the folder the session started in = the editor window's folder, used to bring that window forward
+        if st.get("cwd"):
+            st.setdefault("root", st["cwd"])
+        if os.environ.get("CLAUDE_CODE_ENTRYPOINT"):
+            st["entry"] = os.environ["CLAUDE_CODE_ENTRYPOINT"]
         st.setdefault("started", now)
         st.pop("agent_type", None)
         transcript = hin.get("transcript_path") or st.get("transcript")

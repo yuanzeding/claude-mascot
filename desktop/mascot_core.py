@@ -37,6 +37,13 @@ def terminal_notifier():
     return None
 
 
+JOB_KINDS = ("job_done", "job_failed")
+
+
+def is_job(e):
+    return (e or {}).get("kind") in JOB_KINDS
+
+
 def fmt(n):
     n = n or 0
     if n >= 1e6:
@@ -140,16 +147,26 @@ class Book:
         # handoff reminder: a session with a big context that has been idle a while
         self.handoff_on, self.handoff_ctx, self.handoff_idle = True, 400000, 40 * 60
         self.handoff_seen = {}   # session -> its 'updated' when last reminded (persisted by the app)
-        self.job_alerts = False  # watched jobs: shown in the session list; alerts only if asked for
+        self.job_alerts = False  # watched jobs end as silent alerts; a notification only if asked for
         self.session_uri = None  # callable: session id -> link that opens that Claude session
+        self.seen = {}           # session id -> {root, entry, title}: which window holds it, kept past the list
 
     def take(self, d):
         self.snap, self.err, self.last_ok = d, None, time.time()
         sess = {s["session"]: s for s in d.get("sessions", [])}
+        for sid, s in sess.items():
+            self.seen[sid] = {"root": s.get("root") or s.get("cwd"), "entry": s.get("entry"),
+                              "title": s.get("title")}
         for e in d.get("events", []):
-            if e.get("kind") in ("job_done", "job_failed") and not self.job_alerts:
-                continue    # the session that started the job handles it
-            old = [p for p in self.pending if e.get("session") and p.get("session") == e.get("session")]
+            if is_job(e):
+                # listed with the alerts, but silent unless asked for: the session that started it handles it
+                self.pending = [p for p in self.pending if not (is_job(p) and p.get("title") == e.get("title"))]
+                self.pending.append(e)
+                if self.job_alerts:
+                    self.notify(e)
+                continue
+            old = [p for p in self.pending if not is_job(p) and e.get("session")
+                   and p.get("session") == e.get("session")]
             for p in old:
                 self.pending.remove(p)
             self.pending.append(e)
@@ -160,7 +177,7 @@ class Book:
         self.check_handoff(d)
         keep = []
         for p in self.pending:  # the user already answered that session
-            s = sess.get(p.get("session"))
+            s = None if is_job(p) else sess.get(p.get("session"))
             if s and s.get("status") == "working" and (s.get("updated") or 0) > p.get("t", 0) + 1:
                 continue
             keep.append(p)
@@ -185,8 +202,15 @@ class Book:
             e = {"id": "handoff-%s-%d" % (sid, up), "t": time.time(), "kind": "handoff",
                  "session": sid, "title": s.get("title") or "session", "cwd": s.get("cwd"),
                  "text": "ctx %s, idle %d min: time for a handoff?" % (fmt(s.get("context")), idle // 60)}
-            self.pending = [p for p in self.pending if p.get("session") != sid] + [e]
+            self.pending = [p for p in self.pending if is_job(p) or p.get("session") != sid] + [e]
             self.notify(e)
+
+    def first(self):
+        """The alert to show and act on: sessions waiting for you come before finished jobs."""
+        for p in self.pending:
+            if not is_job(p):
+                return p
+        return self.pending[0] if self.pending else None
 
     def quota(self):
         """[(label, percent)] of the fresh rate-limit windows, from the quota mod."""
@@ -271,7 +295,7 @@ class Book:
                 return "Connecting to %s…" % self.args.host, "waiting for the first poll"
             return "Can't reach %s" % self.args.host, short(self.err, 60)
         if self.pending:
-            e = self.pending[0]
+            e = self.first()
             return ("%s: %s" % (KIND_LABEL.get(e["kind"], e["kind"]), e.get("title") or ""),
                     e.get("text") or e.get("cwd") or "")
         ss = self.snap.get("sessions", [])
