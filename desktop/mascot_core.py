@@ -150,6 +150,7 @@ class Book:
         self.job_alerts = False  # watched jobs end as silent alerts; a notification only if asked for
         self.session_uri = None  # callable: session id -> link that opens that Claude session
         self.seen = {}           # session id -> {root, entry, title}: which window holds it, kept past the list
+        self.play_sound = None   # callable: alert kind -> plays that kind's sound (Settings → Sounds)
 
     def take(self, d):
         self.snap, self.err, self.last_ok = d, None, time.time()
@@ -164,6 +165,8 @@ class Book:
                 self.pending.append(e)
                 if self.job_alerts:
                     self.notify(e)
+                else:
+                    self.sound(e["kind"])   # no banner; its sound only if one is chosen (none by default)
                 continue
             old = [p for p in self.pending if not is_job(p) and e.get("session")
                    and p.get("session") == e.get("session")]
@@ -249,25 +252,34 @@ class Book:
     def strained(self):
         return self.ctx_frac() >= 0.8 or self.quota_max() >= 90
 
+    def sound(self, kind):
+        if self.muted or self.args.demo or not self.play_sound:
+            return
+        try:
+            self.play_sound(kind)
+        except Exception:
+            pass
+
     def notify(self, e):
+        """A banner (silent: the app plays the alert's own sound, which may be any file)."""
         if self.muted or self.args.demo:
             return
+        self.sound(e["kind"])
         title = "Claude · %s" % KIND_LABEL.get(e["kind"], e["kind"])
         text = "%s — %s" % (short(e.get("title"), 60), short(e.get("text"), 120))
         try:
-            snd = "Basso" if e["kind"] == "job_failed" else "Glass"
             uri = self.session_uri(e.get("session")) if self.session_uri else None
             tn = terminal_notifier()
             if IS_MAC and tn:
                 # clicking this notification opens the Claude session it is about
-                cmd = [tn, "-title", title, "-message", text, "-sound", snd, "-group", "claude-mascot"]
+                cmd = [tn, "-title", title, "-message", text, "-group", "claude-mascot"]
                 if uri:
                     cmd += ["-open", uri]
                 subprocess.Popen(cmd)
             elif IS_MAC:
                 q = lambda s: s.replace("\\", "\\\\").replace('"', '\\"')
-                subprocess.Popen(["osascript", "-e", 'display notification "%s" with title "%s" '
-                                  'sound name "%s"' % (q(text), q(title), snd)])
+                subprocess.Popen(["osascript", "-e", 'display notification "%s" with title "%s"'
+                                  % (q(text), q(title))])
             elif sys.platform.startswith("linux"):
                 subprocess.Popen(["notify-send", title, text])
         except Exception:

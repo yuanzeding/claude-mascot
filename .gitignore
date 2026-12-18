@@ -4,6 +4,8 @@ state/
 desktop/live2d/
 # Clawd pictures, downloaded at runtime from ClawdMoji (the character belongs to Anthropic)
 desktop/clawd/
+# your own alert sounds (may be files you must not redistribute)
+desktop/sounds/
 __pycache__/
 *.pyc
 *.tmp*

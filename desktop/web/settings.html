@@ -19,6 +19,9 @@
   #saved { color:#3f8f80; font-size:12px; opacity:0; transition:opacity .3s; }
   button { font:inherit; padding:4px 14px; border:1px solid var(--gold); border-radius:14px; background:#fff; cursor:pointer; }
   button:hover { background:var(--wine); color:#fbf7ef; }
+  .snd { display:flex; gap:6px; align-items:center; } .snd select { max-width:170px; }
+  button.play { padding:1px 8px; font-size:11px; }
+  .hint { color:#8a7a70; font-size:11px; margin:4px 0 0; } .hint a { color:var(--wine); }
 </style>
 </head>
 <body>
@@ -40,6 +43,12 @@
   <label class="row"><span>Open sessions in<small>used by Go to session and notification clicks</small></span><select id="editor"></select></label>
   <label class="row"><span>Find the session's window<small>bring forward the window that holds it first</small></span><input id="focus_window" type="checkbox"></label>
 
+  <h2>Sounds</h2>
+  <div id="soundrows"></div>
+  <label class="row"><span>Volume (%)</span><input id="sound_volume" type="number" min="0" max="100" step="10"></label>
+  <div class="hint">★ = your own sound. Add files (.mp3 .wav .aiff .m4a) to
+    <a href="#" id="openfolder">the mascot's sounds folder</a> or ~/Library/Sounds, then reopen Settings.</div>
+
   <h2>Handoff reminder</h2>
   <label class="row"><span>Remind me to hand off a session</span><input id="handoff_on" type="checkbox"></label>
   <label class="row"><span>when its context is over (k tokens)</span><input id="handoff_ctx_k" type="number" min="50" max="2000" step="50"></label>
@@ -49,9 +58,29 @@
 <script>
   const $ = (id) => document.getElementById(id);
   const FIELDS = ["character", "size", "hops", "calm", "lines", "interval", "muted", "quiet_bubble",
-                  "job_alerts", "editor", "focus_window", "handoff_on", "handoff_ctx_k", "handoff_idle_min"];
+                  "job_alerts", "editor", "focus_window", "handoff_on", "handoff_ctx_k", "handoff_idle_min",
+                  "sound_volume"];
   let sizes = {};
+  function soundRows(s) {
+    if ($("soundrows").childElementCount) return;
+    for (const ev of s.sound_events) {
+      const row = document.createElement("label"); row.className = "row";
+      row.innerHTML = '<span></span><span class="snd"><select></select><button class="play" title="Play">▶</button></span>';
+      row.querySelector("span").textContent = ev.label;
+      const sel = row.querySelector("select"); sel.id = ev.key;
+      sel.add(new Option("(none)", ""));
+      for (const x of s.sounds) sel.add(new Option(x.label, x.id));
+      row.querySelector("button").onclick = (e) => {
+        e.preventDefault();
+        if (sel.value) window.pywebview.api.preview_sound(sel.value, Number($("sound_volume").value));
+      };
+      $("soundrows").appendChild(row);
+      FIELDS.push(ev.key);
+      sel.addEventListener("change", () => save(ev.key));
+    }
+  }
   function fill(s) {
+    soundRows(s);
     if (!$("character").options.length)
       for (const c of s.characters) $("character").add(new Option(c.label, c.id));
     if (!$("editor").options.length)
@@ -81,6 +110,7 @@
   }
   for (const f of FIELDS) $(f).addEventListener("change", () => save(f));
   $("done").onclick = () => window.pywebview.api.close_settings();
+  $("openfolder").onclick = (e) => { e.preventDefault(); window.pywebview.api.open_sound_folder(); };
   window.addEventListener("pywebviewready", () => window.pywebview.api.get_settings().then(fill));
 </script>
 </body>

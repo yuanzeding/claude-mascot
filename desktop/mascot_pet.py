@@ -62,6 +62,7 @@ from mascot_core import (Book, DemoPoller, Poller, add_common_args, load_cfg,  #
                          save_cfg, IS_MAC, ART_CREDIT, KIND_LABEL, fmt, is_job, resolve_remote, short,
                          terminal_notifier)
 from editor_window import editor_cli, window_target  # noqa: E402
+import sounds  # noqa: E402
 
 LIVE2D = os.path.join(HERE, "live2d")
 MODEL_PAGE = "https://github.com/Isha70852/zeroToHeroHandBook/releases/tag/claude-ojousama-v2"
@@ -180,6 +181,7 @@ SIZE_LIMITS = (80, 600)
 DEFAULTS = {"hops": True, "calm": False, "lines": True, "muted": False, "quiet_bubble": False,
             "interval": 3, "handoff_on": True, "handoff_ctx_k": 400, "handoff_idle_min": 40,
             "editor": "vscode", "focus_window": True, "job_alerts": False}
+DEFAULTS.update(sounds.DEFAULTS)    # sound_<alert kind> (a sound name, "" = none) and sound_volume
 # where Claude Code runs: its extension opens a session from <scheme>://anthropic.claude-code/open?session=<id>
 EDITORS = [("vscode", "VS Code"), ("vscode-insiders", "VS Code Insiders"), ("cursor", "Cursor")]
 UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
@@ -283,6 +285,15 @@ class Api:
         self._app.apply_settings(values)
         return self._app.settings_view()
 
+    def preview_sound(self, name, volume=None):
+        a = self._app
+        return sounds.play(name, a.get("sound_volume") if volume is None else volume)
+
+    def open_sound_folder(self):
+        os.makedirs(sounds.OWN_DIR, exist_ok=True)
+        subprocess.Popen(["open" if IS_MAC else "xdg-open", sounds.OWN_DIR])
+        return True
+
     def close_settings(self):
         w = self._app.settings_window
         self._app.settings_window = None
@@ -355,6 +366,8 @@ class App:
         self.book.muted = bool(self.get("muted"))
         self.book.job_alerts = bool(self.get("job_alerts"))
         self.book.session_uri = self.session_uri
+        self.book.play_sound = lambda kind: sounds.play(self.get(sounds.SOUND_KEYS.get(kind, "")) or "",
+                                                         self.get("sound_volume"))
         self.book.handoff_on = bool(self.get("handoff_on"))
         self.book.handoff_ctx = int(self.get("handoff_ctx_k")) * 1000
         self.book.handoff_idle = int(self.get("handoff_idle_min")) * 60
@@ -368,6 +381,9 @@ class App:
         v.update(character=self.character, size=self.size,
                  characters=[{"id": c, "label": l} for c, l in CHARACTERS],
                  editors=[{"id": c, "label": l} for c, l in EDITORS],
+                 sound_events=[{"key": sounds.SOUND_KEYS[k], "label": l} for k, l, _ in sounds.EVENTS],
+                 sounds=[{"id": n, "label": n + (" ★" if own else "")} for n, _, own in sounds.list_sounds()],
+                 sound_folder=sounds.OWN_DIR,
                  sizes={c: self.size_of(c) for c in DEFAULT_SIZE})
         return v
 
@@ -382,6 +398,12 @@ class App:
                 self.cfg[key] = bool(v[key])
         if v.get("editor") in dict(EDITORS):
             self.cfg["editor"] = v["editor"]
+        names = {n for n, _, _ in sounds.list_sounds()}
+        for key in sounds.SOUND_KEYS.values():
+            if key in v and (v[key] == "" or v[key] in names):
+                self.cfg[key] = v[key]
+        if "sound_volume" in v:
+            self.cfg["sound_volume"] = num("sound_volume", 0, 100)
         self.cfg["interval"] = num("interval", 1, 60, float)
         self.cfg["handoff_ctx_k"] = num("handoff_ctx_k", 50, 2000)
         self.cfg["handoff_idle_min"] = num("handoff_idle_min", 1, 600)
@@ -437,7 +459,7 @@ class App:
             except Exception:
                 self.settings_window = None
         w = self.webview.create_window("Mascot settings", self.base_url + "/web/settings.html",
-                                       js_api=Api(self), width=400, height=640, on_top=True)
+                                       js_api=Api(self), width=420, height=820, on_top=True)
         self.settings_window = w
         try:
             def gone():

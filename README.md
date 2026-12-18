@@ -124,8 +124,25 @@ To update, run `git pull` in both clones. On the Claude Code machine, re-run
 - which editor opens sessions (VS Code, VS Code Insiders, Cursor); whether to find the
   session's window first (on by default); notifications for watched jobs (off by
   default: a finished job is a silent alert)
+- sounds: one per alert (needs you, turn finished, handoff, job done, job failed), each
+  with a ▶ preview, and the volume
 - handoff reminder: on or off, the context threshold (default 400k tokens) and the
   idle time (default 40 min)
+
+### Sounds
+
+Each kind of alert has its own sound (Settings → Sounds; default Glass for sessions and
+handoffs, none for jobs). The app plays it with `afplay`, so any audio file works, and
+the notification banners themselves stay silent. The menu lists the macOS sounds and
+your own files (marked ★) from two places:
+
+- `desktop/sounds/` in this folder (git-ignored; "the mascot's sounds folder" link in
+  Settings opens it), or
+- `~/Library/Sounds`.
+
+Formats: .mp3 .wav .aiff .m4a .caf. Reopen Settings after adding files. Use only sounds
+you may use; this repository ships none, and files in `desktop/sounds/` are never
+committed.
 
 ### Characters
 
