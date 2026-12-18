@@ -9,8 +9,9 @@ Claude 大小姐 (fan character) sits on your desktop and shows:
 - your **plan usage**: the 5-hour and weekly rate-limit windows, as Claude Code reports
   them, plus the context size of your latest session, with a context bar
 - **alerts**, with a macOS notification, when a session finishes a turn, needs your
-  input, or a big session has been idle long enough that a handoff is due. One click
-  takes you to that Claude session in VS Code, in the window that holds it. Watched
+  input, or a big session has been idle long enough that a handoff is due. Click her to
+  dismiss one; Go to session (in the bubble's window) takes you to that Claude session
+  in VS Code, in the window that holds it. Watched
   background jobs that end show up as quiet alerts, without a notification
 
 It works when Claude Code runs on another machine, such as a server you ssh into. The
@@ -92,10 +93,14 @@ To update, run `git pull` in both clones. On the Claude Code machine, re-run
 ## Using it
 
 - **Drag** to move her. The position is remembered.
-- **Click her** during an alert to go to that session: VS Code comes to the front with
-  the Claude session open (through the Claude Code extension's
-  `vscode://anthropic.claude-code/open?session=…` link), and the alert is cleared. With
-  no alert, she reacts.
+- **Click her** during an alert to dismiss it. With no alert, she reacts.
+- **Click the bubble** to read the alert in full, in its own window, with **Go to
+  session** and **Dismiss**. Go to session brings VS Code to the front with the Claude
+  session open (through the Claude Code extension's
+  `vscode://anthropic.claude-code/open?session=…` link) and clears the alert. Below it,
+  the other waiting alerts are listed (sessions first, then finished jobs), each with
+  Read, Go and Dismiss. With no alert, the bubble opens the session list, which has an
+  **Open** button on each session.
 - **The right window.** VS Code hands that link to the window you used last. So the
   hook notes which VS Code window runs each session (the window's workspace-storage id,
   from the `vscode.lock` of the session's extension host). The desktop app looks that id
@@ -104,10 +109,6 @@ To update, run `git pull` in both clones. On the Claude Code machine, re-run
   then sends the link. If `code` is missing or the window is not known (`--diagnose`
   shows both), the link goes to the last-used window as before; the mascot never
   guesses a folder, so it never opens a new window.
-- **Click the bubble** to read the alert in full, in its own window, with **Go to
-  session** and **Dismiss**. Below it, the other waiting alerts are listed (sessions
-  first, then finished jobs), each with Read, Go and Dismiss. With no alert, it opens
-  the session list, which has an **Open** button on each session.
 - **Notifications** open the session too when
   [terminal-notifier](https://github.com/julienXX/terminal-notifier) is installed
   (`brew install terminal-notifier`). Without it they still show, but clicking one does

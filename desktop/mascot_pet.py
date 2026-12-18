@@ -19,9 +19,9 @@ hooks there (~/.claude/mascot/mascot_status.py):
     when a session finishes a turn or needs your input; a silent alert when a watched job ends
   * her eyes follow your mouse; while Claude works she looks down, reading
 
-Mouse: drag = move; click her = open the Claude session the alert is about (the VS Code
-window holding it comes forward on that session) and clear the alert; with no alert she reacts;
-click the bubble = read the alert in full (with no alert: the session list, with an
+Mouse: drag = move; click her = dismiss the alert (with no alert she reacts);
+click the bubble = read the alert in full, with Go to session (the VS Code window holding
+it comes forward on that session) and Dismiss (with no alert: the session list, with an
 Open button on each session); right-click = menu.
 Optional: brew install terminal-notifier, so a click on a notification opens the session too.
 
@@ -208,13 +208,12 @@ class Api:
         return {"settings": a.page_settings(), "state": a.state()}
 
     def click(self):
-        """Clicked her during an alert: open that Claude session and clear the alert."""
+        """Clicked her during an alert: dismiss it (going to the session is in the bubble's window)."""
         a = self._app
         e = a.book.first()
         if e is None:
             return None
         a.book.pending.remove(e)
-        a.goto_session(e.get("session"))
         return a.state()
 
     def goto_session(self, session_id):
