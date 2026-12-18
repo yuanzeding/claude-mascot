@@ -97,11 +97,13 @@ To update, run `git pull` in both clones. On the Claude Code machine, re-run
   `vscode://anthropic.claude-code/open?session=…` link), and the alert is cleared. With
   no alert, she reacts.
 - **The right window.** VS Code hands that link to the window you used last. So the
-  mascot first brings forward the window that has the session's folder open, using
-  VS Code's `code` command and VS Code's own list of folders it has opened (so a
-  Remote-SSH window is matched exactly), and then sends the link. If `code` is not
-  found (`--diagnose` checks), the link goes to the last-used window as before. The
-  folder is where the session started; a folder not open in any window opens a new one.
+  hook notes which VS Code window runs each session (the window's workspace-storage id,
+  from the `vscode.lock` of the session's extension host). The desktop app looks that id
+  up in VS Code's own records on your computer, which hold the window's exact folder or
+  `.code-workspace` link, brings that window forward with VS Code's `code` command, and
+  then sends the link. If `code` is missing or the window is not known (`--diagnose`
+  shows both), the link goes to the last-used window as before; the mascot never
+  guesses a folder, so it never opens a new window.
 - **Click the bubble** to read the alert in full, in its own window, with **Go to
   session** and **Dismiss**. Below it, the other waiting alerts are listed (sessions
   first, then finished jobs), each with Read, Go and Dismiss. With no alert, it opens

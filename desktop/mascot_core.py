@@ -156,7 +156,7 @@ class Book:
         sess = {s["session"]: s for s in d.get("sessions", [])}
         for sid, s in sess.items():
             self.seen[sid] = {"root": s.get("root") or s.get("cwd"), "entry": s.get("entry"),
-                              "title": s.get("title")}
+                              "window": s.get("window"), "title": s.get("title")}
         for e in d.get("events", []):
             if is_job(e):
                 # listed with the alerts, but silent unless asked for: the session that started it handles it

@@ -2,19 +2,21 @@
 
 The Claude Code extension opens a session from <scheme>://anthropic.claude-code/open?session=<id>,
 but the editor hands such a link to the window used last, which is the wrong one when several
-windows are open. So, before the link, we ask the editor's own command-line tool to open the
-session's folder: an editor window that already has that folder open is brought to the front
-instead of opening a new one. The folder's exact link (e.g. vscode-remote://ssh-remote+host/path)
-is taken from the editor's own list of folders it has opened (User/workspaceStorage/*/workspace.json),
-so it matches the window even when Remote-SSH spells the host differently.
+windows are open. So, before the link, we ask the editor's own command-line tool to open that
+window's folder (or .code-workspace): the editor brings the window that already has it open to
+the front instead of opening a new one, but only if the link is exactly the window's own.
+
+The hook on the Claude Code machine records the window's id: the workspaceStorage folder whose
+vscode.lock names the session's extension host. The editor keeps the same id here, in
+User/workspaceStorage/<id>/workspace.json, with the window's exact folder or workspace link.
+Without that id or that file there is no window to bring forward: we do not guess, since a
+guessed link that no window has makes the editor open a new window.
 """
-import binascii
-import glob
 import json
 import os
+import re
 import shutil
 import sys
-import urllib.parse
 
 IS_MAC = sys.platform == "darwin"
 # editor id -> (command-line tool names, macOS app names, settings folder name)
@@ -23,6 +25,7 @@ EDITOR_APPS = {
     "vscode-insiders": (("code-insiders", "code"), ("Visual Studio Code - Insiders.app",), "Code - Insiders"),
     "cursor": (("cursor", "code"), ("Cursor.app",), "Cursor"),
 }
+WINDOW_ID_RE = re.compile(r"^[0-9a-zA-Z_.-]{6,80}$")
 
 
 def editor_cli(editor):
@@ -52,56 +55,19 @@ def storage_dir(editor):
     return os.path.join(base, folder, "User", "workspaceStorage")
 
 
-def known_folders(editor, storage=None):
-    """[(folder link, last used)] of the folders the editor has opened, newest first."""
-    out = []
-    for p in glob.glob(os.path.join(storage or storage_dir(editor), "*", "workspace.json")):
-        try:
-            with open(p) as f:
-                uri = json.load(f).get("folder")
-            if uri:
-                out.append((uri, os.path.getmtime(os.path.dirname(p))))
-        except Exception:
-            continue
-    return sorted(out, key=lambda x: -x[1])
-
-
-def remote_host(authority):
-    """Host of a remote authority: 'ssh-remote+myhost' -> 'myhost'; also the hex-encoded
-    JSON form Remote-SSH uses for some hosts ({"hostName": ...})."""
-    kind, _, rest = authority.partition("+")
-    if not rest:
+def window_target(editor, window_id, storage=None):
+    """(option, link) that brings window `window_id` forward: ("--folder-uri", folder link) or
+    ("--file-uri", .code-workspace link); None when this computer does not know that window."""
+    if not window_id or not WINDOW_ID_RE.match(str(window_id)):
         return None
+    p = os.path.join(storage or storage_dir(editor), str(window_id), "workspace.json")
     try:
-        return json.loads(binascii.unhexlify(rest).decode()).get("hostName") or rest
+        with open(p) as f:
+            d = json.load(f)
     except Exception:
-        return rest
-
-
-def folder_for(root, host, folders):
-    """The folder link of the window holding a session started in `root` on `host`: the editor
-    folder whose path is `root` or its closest parent. On a remote host, folders on that host
-    come first; another remote host only if none matches. None when nothing fits."""
-    if not root:
         return None
-    root = root.rstrip("/") or "/"
-    best = None
-    for uri, t in folders:
-        u = urllib.parse.urlsplit(uri)
-        path = urllib.parse.unquote(u.path).rstrip("/") or "/"
-        if not (root == path or root.startswith(path.rstrip("/") + "/")):
-            continue
-        if u.scheme == "vscode-remote":
-            if not host or host in ("local", "localhost"):
-                continue
-            same_host = remote_host(urllib.parse.unquote(u.netloc)) == host
-        elif u.scheme == "file":
-            if host and host not in ("local", "localhost"):
-                continue
-            same_host = True
-        else:
-            continue
-        key = (same_host, len(path), t)    # same host, then the closest folder, then the newest
-        if best is None or key > best[0]:
-            best = (key, uri)
-    return best[1] if best else None
+    if d.get("folder"):
+        return ("--folder-uri", d["folder"])
+    if d.get("workspace"):
+        return ("--file-uri", d["workspace"])
+    return None

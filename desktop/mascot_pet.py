@@ -61,7 +61,7 @@ sys.path.insert(0, HERE)
 from mascot_core import (Book, DemoPoller, Poller, add_common_args, load_cfg,  # noqa: E402
                          save_cfg, IS_MAC, ART_CREDIT, KIND_LABEL, fmt, is_job, resolve_remote, short,
                          terminal_notifier)
-from editor_window import editor_cli, folder_for, known_folders  # noqa: E402
+from editor_window import editor_cli, window_target  # noqa: E402
 
 LIVE2D = os.path.join(HERE, "live2d")
 MODEL_PAGE = "https://github.com/Isha70852/zeroToHeroHandBook/releases/tag/claude-ojousama-v2"
@@ -567,12 +567,13 @@ class App:
             return None
         return "%s://anthropic.claude-code/open?session=%s" % (self.get("editor"), urllib.parse.quote(session_id))
 
-    def window_folder(self, session_id):
-        """Folder link of the editor window that holds this session, or None (then the link alone)."""
+    def window_target(self, session_id):
+        """(option, link) that brings forward the editor window holding this session, or None
+        (then the session link alone goes to the window used last)."""
         info = self.book.seen.get(session_id) or {}
-        if not self.get("focus_window") or info.get("entry") not in (None, "claude-vscode"):
-            return None     # off, or a session started outside the editor
-        return folder_for(info.get("root"), self.args.host, known_folders(self.get("editor")))
+        if not self.get("focus_window"):
+            return None
+        return window_target(self.get("editor"), info.get("window"))
 
     def goto_session(self, session_id):
         """Bring the editor forward with that Claude session open: first the window that holds the
@@ -580,18 +581,18 @@ class App:
         uri = self.session_uri(session_id)
         if not uri:
             return False
-        folder = self.window_folder(session_id)
-        cli = editor_cli(self.get("editor")) if folder else None
+        target = self.window_target(session_id)
+        cli = editor_cli(self.get("editor")) if target else None
 
         def go():
             if cli:
                 try:
-                    subprocess.run([cli, "--folder-uri", folder], timeout=20,
+                    subprocess.run([cli, target[0], target[1]], timeout=20,
                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                     time.sleep(0.4)     # let that window take focus before the link arrives
                 except Exception as ex:
                     print("[mascot] could not bring the window forward: %s" % ex, file=sys.stderr)
-            print("[mascot] go to session %s%s" % (session_id[:8], " in window %s" % folder if cli else
+            print("[mascot] go to session %s%s" % (session_id[:8], " in window %s" % target[1] if cli else
                                                   " (window: last used)"), file=sys.stderr)
             try:
                 if IS_MAC:
@@ -808,17 +809,17 @@ def diagnose(args):
     cli = editor_cli(editor)
     print("%s %s command-line tool%s" % ("OK  " if cli else "--  ", editor, " %s" % cli if cli else
           ": not found, so 'Go to session' opens the session in the window used last"))
-    remote = [u for u, _ in known_folders(editor) if u.startswith("vscode-remote://")]
-    print("...  %d remote folders known to %s (used to pick the session's window)" % (len(remote), editor))
     print("...  ssh %s" % args.host)
     try:
         args.interval = args.interval or 3
         d = Poller(args, queue.Queue()).fetch()
         q = d.get("quota") or {}
-        for x in d.get("sessions", [])[:5]:
-            root = x.get("root") or x.get("cwd")
-            print("     session %s  %-14s window: %s" % ((x.get("session") or "")[:8], x.get("entry") or "?",
-                  folder_for(root, args.host, known_folders(editor)) or "(none found: last used)"))
+        for x in d.get("sessions", [])[:6]:
+            t = window_target(editor, x.get("window"))
+            print("     session %s  %-12s window %s: %s" % (
+                (x.get("session") or "")[:8], x.get("status"), (x.get("window") or "?")[:8],
+                t[1] if t else ("not known here: link goes to the last-used window" if x.get("window")
+                                else "not recorded yet (after its next prompt)")))
         print("OK   ssh + status: %d sessions; plan usage %s" % (
             len(d.get("sessions", [])),
             ", ".join("%s %s%%" % (l["kind"], l["percentUsed"]) for l in q.get("limits", [])) or

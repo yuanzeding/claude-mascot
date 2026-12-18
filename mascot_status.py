@@ -119,6 +119,7 @@ def snapshot(since=0):
         sessions.append({
             "session": st.get("session_id"), "title": st.get("title") or "",
             "cwd": st.get("cwd"), "root": st.get("root") or st.get("cwd"), "entry": st.get("entry"),
+            "window": st.get("window"),
             "status": st.get("status"), "updated": st.get("updated"),
             "model": st.get("model"), "context": tok.get("context", 0),
             "total": tok.get("total", 0), "output": tok.get("output", 0),

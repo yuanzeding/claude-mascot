@@ -190,6 +190,40 @@ def activity_of(ev, hin):
             "UserPromptSubmit": "thinking", "Notification": "asking"}.get(ev)
 
 
+# editor servers / apps that keep one workspaceStorage/<id>/vscode.lock per window, naming its extension host
+WINDOW_LOCKS = ["~/.vscode-server/data/User/workspaceStorage", "~/.vscode-server-insiders/data/User/workspaceStorage",
+                "~/.cursor-server/data/User/workspaceStorage",
+                "~/Library/Application Support/Code/User/workspaceStorage", "~/.config/Code/User/workspaceStorage"]
+
+
+def editor_window():
+    """Id of the editor window running this session: the workspaceStorage folder whose
+    vscode.lock names one of our ancestor processes (the window's extension host). The
+    desktop app reads the window's exact folder link from its own workspaceStorage/<id>."""
+    locks = {}
+    for base in WINDOW_LOCKS:
+        for lk in glob.glob(os.path.join(os.path.expanduser(base), "*", "vscode.lock")):
+            try:
+                with open(lk) as f:
+                    locks[int(json.load(f)["pid"])] = os.path.basename(os.path.dirname(lk))
+            except Exception:
+                continue
+    if not locks:
+        return None
+    pid = os.getppid()
+    for _ in range(10):
+        if pid in locks:
+            return locks[pid]
+        try:
+            with open("/proc/%d/stat" % pid) as f:
+                pid = int(f.read().rsplit(")", 1)[1].split()[1])
+        except Exception:
+            return None
+        if pid <= 1:
+            return None
+    return None
+
+
 def main():
     try:
         hin = json.load(sys.stdin)
@@ -210,6 +244,8 @@ def main():
             st.setdefault("root", st["cwd"])
         if os.environ.get("CLAUDE_CODE_ENTRYPOINT"):
             st["entry"] = os.environ["CLAUDE_CODE_ENTRYPOINT"]
+        if ev == "UserPromptSubmit" or "window" not in st:   # a resumed session may sit in another window
+            st["window"] = editor_window()
         st.setdefault("started", now)
         st.pop("agent_type", None)
         transcript = hin.get("transcript_path") or st.get("transcript")
