@@ -59,8 +59,8 @@ import zipfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from mascot_core import (Book, DemoPoller, Poller, add_common_args, load_cfg,  # noqa: E402
-                         save_cfg, IS_MAC, ART_CREDIT, KIND_LABEL, fmt, is_job, resolve_remote, short,
-                         terminal_notifier)
+                         save_cfg, IS_MAC, ART_CREDIT, KIND_LABEL, LOCAL, fmt, is_job, local_status,
+                         resolve_remote, short, terminal_notifier)
 from editor_window import editor_cli, window_target  # noqa: E402
 import sounds  # noqa: E402
 
@@ -180,7 +180,7 @@ DEFAULT_SIZE = {"chibi": 160, "crosspet": 170, "clawd": 128, "live2d": 300}
 SIZE_LIMITS = (80, 600)
 DEFAULTS = {"hops": True, "calm": False, "lines": True, "muted": False, "quiet_bubble": False,
             "interval": 3, "handoff_on": True, "handoff_ctx_k": 400, "handoff_idle_min": 40,
-            "editor": "vscode", "focus_window": True, "job_alerts": False}
+            "editor": "vscode", "focus_window": True, "job_alerts": False, "local_sessions": True}
 DEFAULTS.update(sounds.DEFAULTS)    # sound_<alert kind> (a sound name, "" = none) and sound_volume
 # where Claude Code runs: its extension opens a session from <scheme>://anthropic.claude-code/open?session=<id>
 EDITORS = [("vscode", "VS Code"), ("vscode-insiders", "VS Code Insiders"), ("cursor", "Cursor")]
@@ -349,6 +349,7 @@ class App:
         self.apply_book_settings()
         self.q = queue.Queue()
         self.poller = (DemoPoller if args.demo else Poller)(args, self.q)
+        self.poller.local_on = bool(self.get("local_sessions"))
         self.page_ready, self.running = False, True
         self.text_windows, self.settings_window = {}, None
         self.pos = None                    # last known window position (x, y)
@@ -393,7 +394,8 @@ class App:
                 return max(lo, min(hi, cast(v[key])))
             except (KeyError, TypeError, ValueError):
                 return self.get(key)
-        for key in ("hops", "calm", "lines", "muted", "quiet_bubble", "handoff_on", "focus_window", "job_alerts"):
+        for key in ("hops", "calm", "lines", "muted", "quiet_bubble", "handoff_on", "focus_window", "job_alerts",
+                    "local_sessions"):
             if key in v:
                 self.cfg[key] = bool(v[key])
         if v.get("editor") in dict(EDITORS):
@@ -416,6 +418,7 @@ class App:
         except (TypeError, ValueError):
             pass
         save_cfg(self.cfg)
+        self.poller.local_on = bool(self.get("local_sessions"))
         if not self.args.demo and self.args.interval != self.cfg["interval"]:
             self.args.interval = self.cfg["interval"]
             self.poller.wake.set()
@@ -565,7 +568,8 @@ class App:
 <button onclick='pywebview.api.dismiss(%s)'>Dismiss</button>%s</footer>
 </body></html>""" % ("calc(55vh - 60px)" if rows else "calc(100vh - 120px)",
                      esc(KIND_LABEL.get(e.get("kind"), e.get("kind"))), esc(e.get("title")), esc(when(e)),
-                     esc(e.get("cwd")), esc(origin(e)), esc(e.get("text")), more, jsarg(e.get("id")), go)
+                     esc("%s · %s" % (e.get("host"), e.get("cwd")) if e.get("host") else e.get("cwd")),
+                     esc(origin(e)), esc(e.get("text")), more, jsarg(e.get("id")), go)
         w = self.text_windows.get("message")
         if w is not None:
             try:
@@ -645,7 +649,8 @@ class App:
                             esc(x.get("status")), esc(x.get("status")), esc(doing),
                             esc(fmt(x.get("context"))), esc(fmt(x.get("today"))),
                             esc("%dm" % (age / 60) if age >= 60 else "%ds" % age),
-                            esc(x.get("title") or (x.get("session") or "")[:8]), esc(x.get("cwd")), btn))
+                            esc(x.get("title") or (x.get("session") or "")[:8]),
+                            esc("%s · %s" % (x.get("host"), x.get("cwd")) if x.get("host") else x.get("cwd")), btn))
         jobs = "".join("<li>%s <b>%s</b> <small>%s</small></li>" % (esc(j.get("state")), esc(j["label"]), esc(j["log"]))
                        for j in snap.get("jobs", []))
         alerts = "".join("<li>%s <b>%s</b>: %s</li>" % (esc(KIND_LABEL.get(p["kind"], p["kind"])), esc(p.get("title")),
@@ -660,11 +665,13 @@ class App:
   button { font:inherit; padding:2px 12px; border:1px solid #b9924c; border-radius:12px; background:#fff; cursor:pointer; }
   button:hover { background:#7d2f3f; color:#fbf7ef; } ul { margin:4px 0; padding-left:18px; }
 </style></head><body>
-<h1>Claude sessions on %s</h1>
+<h1>Claude sessions on %s%s</h1>
 <small>today %s tokens%s · updated %s%s</small>
 <table><tr><th>status</th><th>doing</th><th>context</th><th>today</th><th>idle</th><th>session</th><th></th></tr>%s</table>
 %s%s</body></html>""" % (
-            esc(self.args.host), esc(fmt(snap.get("today_total"))),
+            esc(self.args.host),
+            esc(" and this computer") if any(x.get("host") == LOCAL for x in snap.get("sessions", [])) else "",
+            esc(fmt(snap.get("today_total"))),
             esc(" · plan " + ", ".join("%s %g%%" % x for x in q)) if q else "",
             time.strftime("%H:%M:%S", time.localtime(b.last_ok)) if b.last_ok else "never",
             esc(" · last error: " + b.err) if b.err else "", "".join(rows),
@@ -830,6 +837,13 @@ def diagnose(args):
     cli = editor_cli(editor)
     print("%s %s command-line tool%s" % ("OK  " if cli else "--  ", editor, " %s" % cli if cli else
           ": not found, so 'Go to session' opens the session in the window used last"))
+    loc = local_status()
+    if loc:
+        n = len(loc.snapshot(0).get("sessions", []))
+        print("OK   this computer's sessions: hooks installed, %d recent session%s" % (n, "" if n == 1 else "s"))
+    else:
+        print("--   this computer's sessions: hooks not installed here (python3 %s)"
+              % os.path.join(os.path.dirname(HERE), "install_hooks.py"))
     print("...  ssh %s" % args.host)
     try:
         args.interval = args.interval or 3

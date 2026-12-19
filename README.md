@@ -87,6 +87,21 @@ Requirements: Python 3.8+ and `pywebview`. Developed on macOS, where pywebview u
 Safari's WebKit and `osascript` sends the notifications. Other systems may work but are
 untested.
 
+### 3. Sessions on your desktop too (optional)
+
+If you also run Claude Code on the desktop itself (say, VS Code with local folders),
+install the hooks there as well, with the Python you run the mascot with:
+
+```bash
+python3 ~/claude-mascot/install_hooks.py
+```
+
+The mascot then follows both: sessions on the server and on this computer, merged in
+the bubble, the alerts and the session list (which shows where each one runs). If the
+server cannot be reached, this computer's sessions keep working. *Also this computer's
+sessions* in Settings turns it off; `--diagnose` says whether the hooks are installed
+here. Running sessions pick up the new hooks after `/hooks` or a restart.
+
 To update, run `git pull` in both clones. On the Claude Code machine, re-run
 `install_hooks.py` when the release notes say the hooks changed.
 

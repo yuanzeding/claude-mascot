@@ -74,13 +74,50 @@ def save_cfg(d):
         pass
 
 
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+LOCAL = "this computer"
+
+
+def local_status():
+    """mascot_status of this computer (its own hooks write <repo>/state), or None when the
+    hooks are not installed here (python3 install_hooks.py on this computer installs them)."""
+    if not os.path.isdir(os.path.join(REPO, "state", "sessions")):
+        return None
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("mascot_status_local", os.path.join(REPO, "mascot_status.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def merge(remote, local, host):
+    """One snapshot from the host's and this computer's: every session, alert and job tagged
+    with where it runs ("host"); tokens summed; the fresher plan-usage reading."""
+    parts = [(d, h) for d, h in ((remote, host), (local, LOCAL)) if d]
+    out = {"now": (remote or local)["now"], "today_total": 0, "sessions": [], "events": [], "jobs": [],
+           "quota": None}
+    for d, h in parts:
+        out["today_total"] += d.get("today_total") or 0
+        for key in ("sessions", "events", "jobs"):
+            out[key] += [dict(x, host=h) for x in d.get(key, [])]
+        q = d.get("quota")
+        if q and (not out["quota"] or (q.get("t") or 0) > (out["quota"].get("t") or 0)):
+            out["quota"] = q
+    out["sessions"].sort(key=lambda x: -(x.get("updated") or 0))
+    out["events"].sort(key=lambda e: e.get("t") or 0)
+    return out
+
+
 class Poller(threading.Thread):
-    """Background thread: ssh to the host, put ("ok", snapshot) / ("err", msg) on a queue."""
+    """Background thread: the host's snapshot over ssh, plus this computer's own sessions
+    when its hooks are installed here; puts ("ok", merged snapshot) or ("err", msg) on a queue."""
 
     def __init__(self, args, q):
         super().__init__(daemon=True)
         self.args, self.q, self.since = args, q, 0
         self.wake = threading.Event()
+        self.local_on = True      # Settings: also this computer's sessions
+        self.local_since, self._local = 0, None
 
     def cmd(self):
         cp = os.path.expanduser("~/.ssh/cm-mascot-%r@%h:%p")
@@ -97,20 +134,49 @@ class Poller(threading.Thread):
             raise RuntimeError(msg[-1][:140] if msg else "ssh exit %d" % r.returncode)
         return json.loads(r.stdout)
 
+    def fetch_local(self):
+        """This computer's snapshot, or None (off, or no hooks installed here)."""
+        if not self.local_on:
+            return None
+        if self._local is None:
+            self._local = local_status() or False
+        if not self._local:
+            self._local = None      # look again next time (hooks may be installed meanwhile)
+            return None
+        d = self._local.snapshot(self.local_since)
+        self.local_since = d.get("last_id", self.local_since)
+        return d
+
+    def poll(self):
+        remote = local = None
+        err = lerr = None
+        try:
+            remote = self.fetch()
+            self.since = remote.get("last_id", self.since)
+        except Exception as e:
+            err = str(e)
+        try:
+            local = self.fetch_local()
+        except Exception as e:
+            lerr = "this computer: %s" % e
+        if remote is None and local is None:
+            return ("err", err or lerr)
+        d = merge(remote, local, self.args.host)
+        d["error"] = err and "%s: %s" % (self.args.host, err) or lerr
+        return ("ok", d)
+
     def run(self):
         while True:
-            try:
-                d = self.fetch()
-                self.since = d.get("last_id", self.since)
-                self.q.put(("ok", d))
-            except Exception as e:
-                self.q.put(("err", str(e)))
+            self.q.put(self.poll())
             self.wake.wait(self.args.interval)
             self.wake.clear()
 
 
 class DemoPoller(Poller):
     """Fake data that walks through every state, for trying the look without ssh."""
+
+    def fetch_local(self):
+        return None
 
     def fetch(self):
         now = time.time()
@@ -153,7 +219,7 @@ class Book:
         self.play_sound = None   # callable: alert kind -> plays that kind's sound (Settings → Sounds)
 
     def take(self, d):
-        self.snap, self.err, self.last_ok = d, None, time.time()
+        self.snap, self.err, self.last_ok = d, d.get("error"), time.time()
         sess = {s["session"]: s for s in d.get("sessions", [])}
         for sid, s in sess.items():
             self.seen[sid] = {"root": s.get("root") or s.get("cwd"), "entry": s.get("entry"),
@@ -326,6 +392,8 @@ class Book:
                 parts.append("%d sessions" % nw)
         if nj:
             parts.append("%d job%s running" % (nj, "s" if nj > 1 else ""))
+        if self.err:      # one source failed, the other still answers
+            parts.append(short(self.err, 40))
         if not parts:
             parts = ["all quiet"] + (["today %s" % today] if q else [])
         return l1, " · ".join(parts)

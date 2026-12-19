@@ -60,7 +60,15 @@ def _pid_alive(pid_file):
         pid = int(open(pid_file).read().split()[0])
     except Exception:
         return None  # unknown
-    return os.path.exists("/proc/%d" % pid)
+    try:
+        os.kill(pid, 0)          # works on Linux and macOS
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True              # alive, owned by someone else
+    except OSError:
+        return None
+    return True
 
 
 def check_jobs():

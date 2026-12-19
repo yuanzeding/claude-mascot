@@ -196,6 +196,18 @@ WINDOW_LOCKS = ["~/.vscode-server/data/User/workspaceStorage", "~/.vscode-server
                 "~/Library/Application Support/Code/User/workspaceStorage", "~/.config/Code/User/workspaceStorage"]
 
 
+def parent_pid(pid):
+    """Parent of a process: /proc on Linux, ps elsewhere (macOS)."""
+    try:
+        with open("/proc/%d/stat" % pid) as f:
+            return int(f.read().rsplit(")", 1)[1].split()[1])
+    except OSError:
+        pass
+    import subprocess
+    out = subprocess.run(["ps", "-o", "ppid=", "-p", str(pid)], capture_output=True, text=True, timeout=5)
+    return int(out.stdout.strip())
+
+
 def editor_window():
     """Id of the editor window running this session: the workspaceStorage folder whose
     vscode.lock names one of our ancestor processes (the window's extension host). The
@@ -215,8 +227,7 @@ def editor_window():
         if pid in locks:
             return locks[pid]
         try:
-            with open("/proc/%d/stat" % pid) as f:
-                pid = int(f.read().rsplit(")", 1)[1].split()[1])
+            pid = parent_pid(pid)
         except Exception:
             return None
         if pid <= 1:

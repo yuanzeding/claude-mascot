@@ -38,6 +38,7 @@
   <h2>Updates and alerts</h2>
   <label class="row"><span>Update every (s)</span><input id="interval" type="number" min="1" max="60" step="1"></label>
   <label class="row"><span>Notifications muted</span><input id="muted" type="checkbox"></label>
+  <label class="row"><span>Also this computer's sessions<small>needs the hooks installed here too (README)</small></span><input id="local_sessions" type="checkbox"></label>
   <label class="row"><span>Hide bubble when quiet</span><input id="quiet_bubble" type="checkbox"></label>
   <label class="row"><span>Notifications for watched jobs<small>off: a finished job is a silent alert in the bubble</small></span><input id="job_alerts" type="checkbox"></label>
   <label class="row"><span>Open sessions in<small>used by Go to session and notification clicks</small></span><select id="editor"></select></label>
@@ -58,7 +59,7 @@
 <script>
   const $ = (id) => document.getElementById(id);
   const FIELDS = ["character", "size", "hops", "calm", "lines", "interval", "muted", "quiet_bubble",
-                  "job_alerts", "editor", "focus_window", "handoff_on", "handoff_ctx_k", "handoff_idle_min",
+                  "job_alerts", "local_sessions", "editor", "focus_window", "handoff_on", "handoff_ctx_k", "handoff_idle_min",
                   "sound_volume"];
   let sizes = {};
   function soundRows(s) {
