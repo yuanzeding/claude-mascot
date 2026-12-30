@@ -155,7 +155,7 @@ export class Rig {
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
     this.tex = {}; this.two = two;
     for (const n in this.img) this.tex[n] = this.texture(this.img[n]);
-    for (const n in this.clips) this.clips[n].tex = this.clips[n].img.map((i) => this.texture(i));
+    for (const n in this.clips) this.clips[n].tex = [];
     const mid = (man.eyes[0].x[man.eyes[0].x.length - 1] + man.eyes[1].x[0]) / 2;
     const lids = (x) => { const e = man.eyes[x < mid ? 0 : 1]; return [lerpAt(e.x, e.top, x), lerpAt(e.bx, e.bot, x), lerpAt(e.bx, e.shut, x)]; };
     this.mesh = {};
@@ -178,7 +178,19 @@ export class Rig {
   }
 
   // the pictures of a clip (frames, then the sticker) and their box in sticker pixels
-  addClip(name, img, box) { this.clips[name] = { img, box, tex: img.map((i) => this.texture(i)) }; }
+  addClip(name, img, box) { this.clips[name] = { img, box, tex: [] }; }
+
+  // Brings a clip into graphics memory, `most` pictures a call so that no frame is held up, and
+  // drops the others but the last one used (a clip takes about 20 MB).
+  prepare(name, most = 99) {
+    const c = this.clips[name];
+    if (!c || this.lost) return;
+    if (this.recent !== name) {
+      for (const n in this.clips) if (n !== name && n !== this.recent) { this.clips[n].tex.forEach((t) => this.gl.deleteTexture(t)); this.clips[n].tex = []; }
+      this.recent = name;
+    }
+    while (c.tex.length < c.img.length && most-- > 0) c.tex.push(this.texture(c.img[c.tex.length]));
+  }
 
   // view: [a, b, c, d, e, f], sticker pixels to window points: X = a x + c y + e, Y = b x + d y + f
   setView(v) {
@@ -253,6 +265,7 @@ export class Rig {
   drawClip(name, { from, to, mix }) {
     const gl = this.gl, c = this.clips[name];
     if (this.lost || !this.w || !c) return;
+    this.prepare(name);
     const { p, u } = this.pClip, [, , bw, bh] = c.box, r = 1 / this.k, dx = [this.vx[0], this.vx[1]], n = Math.hypot(...dx);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, this.w, this.h);
     if (from > 0) { gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.disable(gl.BLEND); }

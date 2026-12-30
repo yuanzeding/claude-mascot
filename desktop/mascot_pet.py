@@ -454,7 +454,7 @@ class App:
         """Window size, page URL path and her head position for the current character."""
         self.size = self.size_of(self.character)
         if self.character in ("chibi", "chibi_live", "crosspet", "clawd"):
-            ratio = 1.15 if self.character == "crosspet" else 1.0
+            ratio = {"crosspet": 1.15, "chibi_live": 1.25}.get(self.character, 1.0)
             self.W = max(220, int(self.size * ratio) + 40)
             self.H = BUBBLE_H + self.size + 24
             self.head = (self.W / 2, BUBBLE_H + 24 + self.size * 0.4)

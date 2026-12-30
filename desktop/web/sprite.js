@@ -276,6 +276,7 @@ function frame(now) {
       mode: kind, lean: m.rot, hop: m.y * rig.man.size[1] / size * 0.6, still: opt.calm, rest: transit.rest });
     rig.setView(view(m));
     if (!transit.clip || transit.p < 1) rig.draw(pose);
+    if (target && target !== transit.clip && !transit.clip) rig.prepare(target, 2);     // while she settles
     if (transit.clip) rig.drawClip(transit.clip, transit.blend);
   }
   lastFrame = now;
