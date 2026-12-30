@@ -7,7 +7,8 @@ The kit folder holds placement.json (where the neutral sticker and each pose sit
 canvas: scale, x, y) and <pose>/sheet.png|jpg|jpeg|webp, a 2 x 2 grid on flat green, read left to
 right, top to bottom. More in-between frames may come from sheet_2.*, sheet_3.* ...; then
 <pose>/order.txt lists the frames to play as sheet.cell, e.g. "1.1 2.1 1.2 1.3 1.4" (sheet 1 holds
-the four main ones, in this order). Output: clips/<pose>/1..n.webp, end.webp (the sticker itself, with its effects)
+the four main ones, in this order); "3.1=" says that this frame is already in the kit's place and
+size, as frames made from corrected ones are, and is not measured again. Output: clips/<pose>/1..n.webp, end.webp (the sticker itself, with its effects)
 and clip.json (their common box in pixels of the neutral sticker, and the pace of the steps). Image models let her grow or
 shrink a little from frame to frame: her head is measured in frame 1 against the kit's
 1_neutral.png, in frame 4 against <pose>/2_<pose>.png and between the frames, and each frame is
@@ -46,10 +47,14 @@ def key(cell):
 
 
 def bordered(fig):
-    """The figure over the stickers' white border (small gaps between curls are white too)."""
+    """The figure over the stickers' white border. What she encloses is white too (gaps between curls,
+    a lens), or it would flicker from frame to frame; only between the ankles the stickers are open."""
     d = ni.distance_transform_edt(fig[..., 3] < 128)
     closed = ni.distance_transform_edt(d < 24) - 24
     w = np.maximum(np.clip(BORDER + .5 - d, 0, 1), np.clip(closed + .5, 0, 1))
+    holes = ni.binary_fill_holes(w > .5) & (w <= .5)
+    holes[GROUND - 130:] = False
+    w = np.maximum(w, ni.binary_dilation(holes, iterations=2))
     f = fig[..., 3] / 255
     out = np.zeros_like(fig)
     al = f + w * (1 - f)
@@ -97,19 +102,19 @@ def corrections(neutral, end, cells):
     return [(1 / s, d1 + (d4 - d1) * i / 3) for i, s in enumerate((s1, s2, s3, s4))]
 
 
-def corrections_more(cells, fix, order, sheets):
+def corrections_more(cells, fix, order, sheets, aligned):
     """The same for frames of further sheets: each one's head against its neighbours of sheet 1.
     order: [(sheet, cell)] in playing order; returns [(scale, dx)] in that order."""
     first = [k for k, (s, _) in enumerate(order) if s == 1]
     jobs = []
     for k, (s, c) in enumerate(order):
-        if s != 1:
+        if s != 1 and k not in aligned:
             a, b = max([f for f in first if f < k], default=first[0]), min([f for f in first if f > k], default=first[-1])
             jobs.append((k, order[a][1], order[b][1], (k - a) / (b - a) if b > a else 0))
     with ThreadPoolExecutor(8) as ex:
         m = list(ex.map(lambda q: match_head(*q), [(cells[n], sheets[order[k][0]][order[k][1]], head_box(cells[n]))
                                                   for k, a, b, _ in jobs for n in (a, b)]))
-    out = {k: fix[c] for k, (s, c) in enumerate(order) if s == 1}
+    out = {k: fix[c] if s == 1 else (1.0, 0.0) for k, (s, c) in enumerate(order) if s == 1 or k in aligned}
     for i, (k, a, b, t) in enumerate(jobs):
         r, n = max((m[2 * i], a), (m[2 * i + 1], b))    # the neighbour that matches better
         mid = fix[a][0] + (fix[b][0] - fix[a][0]) * t
@@ -175,11 +180,13 @@ def main():
     fix = corrections(*keys, cells)
     order_file = os.path.join(kit, pose, "order.txt")
     if os.path.exists(order_file):
-        order = [(int(a), int(b) - 1) for a, b in (w.split(".") for w in open(order_file).read().split())]
+        words = open(order_file).read().split()
+        aligned = {k for k, w in enumerate(words) if w.endswith("=")}
+        order = [(int(a), int(b) - 1) for a, b in (w.rstrip("=").split(".") for w in words)]
         if [c for s, c in order if s == 1] != [0, 1, 2, 3]:
             sys.exit("order.txt must hold 1.1 1.2 1.3 1.4 in this order")
         sheets = {s: cells if s == 1 else cut(find_sheet(os.path.join(kit, pose), "sheet_%d" % s)) for s in {s for s, _ in order}}
-        fix = corrections_more(cells, fix, order, sheets)
+        fix = corrections_more(cells, fix, order, sheets, aligned)
         cells = [sheets[s][c] for s, c in order]
     def placed(i, s, d):              # out(x, y) = in(MID + (x - MID - d) / s, GROUND + (y - GROUND) / s)
         return cells[i].transform((CANVAS, CANVAS), Image.AFFINE,

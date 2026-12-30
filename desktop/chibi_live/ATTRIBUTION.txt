@@ -2,7 +2,7 @@ Layers of the live chibi (*.webp, rig.json), made from one sticker, chibi/chibi_
 Changes to the art: cut into layers (hair, face, eyes, dress, flower, ribbon), the white border removed (it is
 drawn anew on screen), the parts hidden behind other layers painted in, resized to 3/4, saved as WebP.
 
-clips/<pose>/1..4.webp: in-between frames from the neutral pose to a sticker's pose, generated with an image
+clips/<pose>/1..n.webp: in-between frames from the neutral pose to a sticker's pose, generated with an image
 model (Nano Banana) from the two stickers, then cut out, aligned and given the white border by build_clip.py;
 end.webp is the sticker itself.
 
