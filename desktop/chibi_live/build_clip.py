@@ -11,7 +11,7 @@ the four main ones, in this order). Output: clips/<pose>/1..n.webp, end.webp (th
 and clip.json (their common box in pixels of the neutral sticker, and the pace of the steps). Image models let her grow or
 shrink a little from frame to frame: her head is measured in frame 1 against the kit's
 1_neutral.png, in frame 4 against <pose>/2_<pose>.png and between the frames, and each frame is
-scaled (about the ground line) and shifted to undo that. numpy, scipy, scikit-image, Pillow.
+scaled (about the ground line) and shifted to undo that; then her height is evened out over all of them. numpy, scipy, scikit-image, Pillow.
 """
 import json
 import os
@@ -119,6 +119,25 @@ def corrections_more(cells, fix, order, sheets):
     return [out[k] for k in range(len(order))]
 
 
+def height(im):
+    """How far the crown of her head is above the ground line."""
+    a = np.asarray(im).astype(int)
+    m = a[..., 1] - np.maximum(a[..., 0], a[..., 2]) < 40
+    x0, _, x1, _ = head_box(im)
+    w = (x1 - x0) // 4
+    return GROUND - int(np.where(m[:, x0 + w:x1 - w].sum(1) > 12)[0].min())
+
+
+def even(heights):
+    """Scale per frame that evens out how her height changes from the neutral pose (first) to the
+    sticker (last): frames of different sheets differ by a few percent, which looks like a wobble."""
+    h = np.array(heights, float)
+    g = h.copy()
+    for _ in range(3):
+        g[1:-1] = (g[:-2] + 2 * g[1:-1] + g[2:]) / 4
+    return np.clip(g / h, .965, 1.035)[1:-1]
+
+
 def pace(frames):
     """The share of time of each step, neutral -> 1 -> ... -> sticker (mean 1): more change, more time."""
     small = [np.asarray(Image.fromarray(np.clip(f, 0, 255).astype(np.uint8), "RGBA").convert("RGBa").resize((256, 256), Image.BOX)).astype(int)
@@ -152,8 +171,8 @@ def main():
     if not sheet:
         sys.exit("no sheet.png / .jpeg / .jpg / .webp in %s" % os.path.join(kit, pose))
     cells = cut(sheet)
-    fix = corrections(Image.open(os.path.join(kit, "1_neutral.png")).convert("RGB"),
-                      Image.open(os.path.join(kit, pose, "2_%s.png" % pose)).convert("RGB"), cells)
+    keys = [Image.open(os.path.join(kit, *f)).convert("RGB") for f in (("1_neutral.png",), (pose, "2_%s.png" % pose))]
+    fix = corrections(*keys, cells)
     order_file = os.path.join(kit, pose, "order.txt")
     if os.path.exists(order_file):
         order = [(int(a), int(b) - 1) for a, b in (w.split(".") for w in open(order_file).read().split())]
@@ -162,14 +181,18 @@ def main():
         sheets = {s: cells if s == 1 else cut(find_sheet(os.path.join(kit, pose), "sheet_%d" % s)) for s in {s for s, _ in order}}
         fix = corrections_more(cells, fix, order, sheets)
         cells = [sheets[s][c] for s, c in order]
+    def placed(i, s, d):              # out(x, y) = in(MID + (x - MID - d) / s, GROUND + (y - GROUND) / s)
+        return cells[i].transform((CANVAS, CANVAS), Image.AFFINE,
+                                  (1 / s, 0, MID - (MID + d) / s, 0, 1 / s, GROUND - GROUND / s),
+                                  Image.BICUBIC, fillcolor=(0, 255, 0))
+    hs = [height(keys[0])] + [height(placed(i, *f)) for i, f in enumerate(fix)] + [height(keys[1])]
+    ev = even(hs)
+    fix = [(f[0] * e, f[1]) for f, e in zip(fix, ev)]
+    print("heights:", hs, "evened by", [round(float(e), 3) for e in ev])
     print("corrections (scale, shift in px):", [(round(s, 2), round(d)) for s, d in fix])
 
     def frame(i):
-        s, d = fix[i]                 # out(x, y) = in(MID + (x - MID - d) / s, GROUND + (y - GROUND) / s)
-        cell = cells[i].transform((CANVAS, CANVAS), Image.AFFINE,
-                                  (1 / s, 0, MID - (MID + d) / s, 0, 1 / s, GROUND - GROUND / s),
-                                  Image.BICUBIC, fillcolor=(0, 255, 0))
-        return bordered(key(cell))
+        return bordered(key(placed(i, *fix[i])))
 
     p = place[pose]
     st = Image.open(sticker).convert("RGBA")
@@ -197,8 +220,7 @@ def main():
     with ThreadPoolExecutor(5) as ex:
         list(ex.map(save, range(len(frames))))
     n = place["stare"]
-    st = Image.open(os.path.join(kit, "1_neutral.png")).convert("RGB")
-    plain = [bordered(key(im)) for im in (st, Image.open(os.path.join(kit, pose, "2_%s.png" % pose)).convert("RGB"))]
+    plain = [bordered(key(im)) for im in keys]
     steps = pace([plain[0]] + frames[:-1] + [plain[1]])
     json.dump({"box": [int(x0 - n["x"]), int(y0 - n["y"]), int(x1 - x0), int(y1 - y0)], "frames": len(cells), "pace": steps},
               open(os.path.join(out, "clip.json"), "w"))
