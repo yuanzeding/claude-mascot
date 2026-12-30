@@ -31,7 +31,7 @@ const LIVE = "@live";
 let rig = null, rigMotion = null, look = [0, 0], lastFrame = 0;
 const density = () => Math.max(2, window.devicePixelRatio || 1);   // canvas pixels per screen point
 // stickers she moves into through in-between frames (set.live.clips), (see rig.js)
-const clips = {}, transit = new Transit(clips),     // clips: name -> number of frames
+const clips = {}, transit = new Transit(clips),     // clips: name -> { frames, pace }
    carry = new Carry();
 let target = null, sticker = null, arrived = -1e9;   // sticker: a plain one, up or waiting for her to be neutral
 let lines = {};
@@ -58,11 +58,11 @@ if (set.linesUrl) fetch(set.linesUrl).then((r) => r.json()).then((j) => { lines 
 async function loadClip(r, name) {
   const base = `${set.live.base}clips/${name}/`, a = await fetch(base + "clip.json");
   if (!a.ok) throw new Error("clip.json " + a.status);
-  const { box, frames } = await a.json();
+  const { box, frames, pace } = await a.json();
   const img = await Promise.all([...Array(frames).keys()].map((i) => i + 1).concat("end").map(async (n) => {
     const i = new Image(); i.src = `${base}${n}.webp`; await i.decode(); return i;
   }));
-  r.addClip(name, img, box); clips[name] = frames;
+  r.addClip(name, img, box); clips[name] = { frames, pace };
 }
 
 // Sticker pixels to window points: her feet at the stickers' place, as large as the stickers, which

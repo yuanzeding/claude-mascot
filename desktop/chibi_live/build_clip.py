@@ -5,10 +5,10 @@
 
 The kit folder holds placement.json (where the neutral sticker and each pose sit on a shared square
 canvas: scale, x, y) and <pose>/sheet.png|jpg|jpeg|webp, a 2 x 2 grid on flat green, read left to
-right, top to bottom. An optional second sheet, <pose>/sheet_2.*, holds four more: A and B between
-frames 1 and 2 (at 1/3 and 2/3), C halfway between 2 and 3, D halfway between 3 and 4.
-Output: clips/<pose>/1..4.webp (or 1..8), end.webp (the sticker itself, with its effects)
-and clip.json (their common box in pixels of the neutral sticker). Image models let her grow or
+right, top to bottom. More in-between frames may come from sheet_2.*, sheet_3.* ...; then
+<pose>/order.txt lists the frames to play as sheet.cell, e.g. "1.1 2.1 1.2 1.3 1.4" (sheet 1 holds
+the four main ones, in this order). Output: clips/<pose>/1..n.webp, end.webp (the sticker itself, with its effects)
+and clip.json (their common box in pixels of the neutral sticker, and the pace of the steps). Image models let her grow or
 shrink a little from frame to frame: her head is measured in frame 1 against the kit's
 1_neutral.png, in frame 4 against <pose>/2_<pose>.png and between the frames, and each frame is
 scaled (about the ground line) and shifted to undo that. numpy, scipy, scikit-image, Pillow.
@@ -97,21 +97,35 @@ def corrections(neutral, end, cells):
     return [(1 / s, d1 + (d4 - d1) * i / 3) for i, s in enumerate((s1, s2, s3, s4))]
 
 
-def corrections_2(cells, more, fix):
-    """The same for the second sheet: each new frame's head against its neighbours'."""
-    jobs = [(0, 1, 1 / 3), (0, 1, 2 / 3), (1, 2, 1 / 2), (2, 3, 1 / 2)]
+def corrections_more(cells, fix, order, sheets):
+    """The same for frames of further sheets: each one's head against its neighbours of sheet 1.
+    order: [(sheet, cell)] in playing order; returns [(scale, dx)] in that order."""
+    first = [k for k, (s, _) in enumerate(order) if s == 1]
+    jobs = []
+    for k, (s, c) in enumerate(order):
+        if s != 1:
+            a, b = max([f for f in first if f < k], default=first[0]), min([f for f in first if f > k], default=first[-1])
+            jobs.append((k, order[a][1], order[b][1], (k - a) / (b - a) if b > a else 0))
     with ThreadPoolExecutor(8) as ex:
-        m = list(ex.map(lambda a: match_head(*a), [(cells[k], more[i], head_box(cells[k]))
-                                                  for i, (a, b, _) in enumerate(jobs) for k in (a, b)]))
-    out = []
-    for i, (a, b, t) in enumerate(jobs):
-        ra, rb = m[2 * i], m[2 * i + 1]
-        r, k = max((ra, a), (rb, b))                   # the neighbour that matches better
+        m = list(ex.map(lambda q: match_head(*q), [(cells[n], sheets[order[k][0]][order[k][1]], head_box(cells[n]))
+                                                  for k, a, b, _ in jobs for n in (a, b)]))
+    out = {k: fix[c] for k, (s, c) in enumerate(order) if s == 1}
+    for i, (k, a, b, t) in enumerate(jobs):
+        r, n = max((m[2 * i], a), (m[2 * i + 1], b))    # the neighbour that matches better
         mid = fix[a][0] + (fix[b][0] - fix[a][0]) * t
-        s = fix[k][0] / r[1] if r[0] >= MIN_SCORE else mid
-        out.append((min(max(s, mid * .93), mid * 1.07), fix[a][1] + (fix[b][1] - fix[a][1]) * t))
-        print("frame %s: head against frame %d %.2f, size %.2f" % ("ABCD"[i], k + 1, r[0], r[1]))
-    return out
+        s = fix[n][0] / r[1] if r[0] >= MIN_SCORE else mid
+        out[k] = (min(max(s, mid * .93), mid * 1.07), fix[a][1] + (fix[b][1] - fix[a][1]) * t)
+        print("frame %d.%d: head against frame %d %.2f, size %.2f" % (order[k][0], order[k][1] + 1, n + 1, r[0], r[1]))
+    return [out[k] for k in range(len(order))]
+
+
+def pace(frames):
+    """The share of time of each step, neutral -> 1 -> ... -> sticker (mean 1): more change, more time."""
+    small = [np.asarray(Image.fromarray(np.clip(f, 0, 255).astype(np.uint8), "RGBA").convert("RGBa").resize((256, 256), Image.BOX)).astype(int)
+             for f in frames]
+    d = [np.mean(np.abs(a - b).max(-1) > 40) for a, b in zip(small, small[1:])]
+    d = np.clip(np.array(d) / np.mean(d), .55, 1.6)
+    return [round(float(v), 2) for v in d / d.mean()]
 
 
 def find_sheet(folder, name):
@@ -134,17 +148,20 @@ def main():
     out = os.path.join(sys.argv[4] if len(sys.argv) > 4 else
                        os.path.join(os.path.dirname(os.path.abspath(__file__)), "clips"), pose)
     place = json.load(open(os.path.join(kit, "placement.json")))
-    sheet, sheet_2 = (find_sheet(os.path.join(kit, pose), n) for n in ("sheet", "sheet_2"))
+    sheet = find_sheet(os.path.join(kit, pose), "sheet")
     if not sheet:
         sys.exit("no sheet.png / .jpeg / .jpg / .webp in %s" % os.path.join(kit, pose))
     cells = cut(sheet)
     fix = corrections(Image.open(os.path.join(kit, "1_neutral.png")).convert("RGB"),
                       Image.open(os.path.join(kit, pose, "2_%s.png" % pose)).convert("RGB"), cells)
-    if sheet_2:
-        more = cut(sheet_2)
-        f2 = corrections_2(cells, more, fix)
-        order = [(0, 0), (1, 0), (1, 1), (0, 1), (1, 2), (0, 2), (1, 3), (0, 3)]      # 1 A B 2 C 3 D 4
-        cells, fix = [(cells, more)[s][i] for s, i in order], [(fix, f2)[s][i] for s, i in order]
+    order_file = os.path.join(kit, pose, "order.txt")
+    if os.path.exists(order_file):
+        order = [(int(a), int(b) - 1) for a, b in (w.split(".") for w in open(order_file).read().split())]
+        if [c for s, c in order if s == 1] != [0, 1, 2, 3]:
+            sys.exit("order.txt must hold 1.1 1.2 1.3 1.4 in this order")
+        sheets = {s: cells if s == 1 else cut(find_sheet(os.path.join(kit, pose), "sheet_%d" % s)) for s in {s for s, _ in order}}
+        fix = corrections_more(cells, fix, order, sheets)
+        cells = [sheets[s][c] for s, c in order]
     print("corrections (scale, shift in px):", [(round(s, 2), round(d)) for s, d in fix])
 
     def frame(i):
@@ -180,7 +197,10 @@ def main():
     with ThreadPoolExecutor(5) as ex:
         list(ex.map(save, range(len(frames))))
     n = place["stare"]
-    json.dump({"box": [int(x0 - n["x"]), int(y0 - n["y"]), int(x1 - x0), int(y1 - y0)], "frames": len(cells)},
+    st = Image.open(os.path.join(kit, "1_neutral.png")).convert("RGB")
+    plain = [bordered(key(im)) for im in (st, Image.open(os.path.join(kit, pose, "2_%s.png" % pose)).convert("RGB"))]
+    steps = pace([plain[0]] + frames[:-1] + [plain[1]])
+    json.dump({"box": [int(x0 - n["x"]), int(y0 - n["y"]), int(x1 - x0), int(y1 - y0)], "frames": len(cells), "pace": steps},
               open(os.path.join(out, "clip.json"), "w"))
     print("wrote %s: %s" % (out, {f: os.path.getsize(os.path.join(out, f)) // 1024 for f in sorted(os.listdir(out))}))
 
