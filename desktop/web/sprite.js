@@ -8,6 +8,7 @@ import { spriteKey, poolFor, choose, maySwitch, motionKind, motion, leanFromOffs
   from "./sprite_logic.js";
 import { Rig } from "./rig.js";
 import { RigMotion, Transit, Carry, lookFromOffset } from "./rig_logic.js";
+import { LOOPS, Play } from "./loops.js";
 
 const $ = (id) => document.getElementById(id);
 const api = () => (window.pywebview && window.pywebview.api) || null;
@@ -32,7 +33,7 @@ let rig = null, rigMotion = null, look = [0, 0], lastFrame = 0;
 const density = () => Math.max(2, window.devicePixelRatio || 1);   // canvas pixels per screen point
 // stickers she moves into through in-between frames (set.live.clips), (see rig.js)
 const clips = {}, transit = new Transit(clips),     // clips: name -> { frames, pace }
-   carry = new Carry();
+   carry = new Carry(), play = new Play();              // play: what she does while in a pose (loops.js)
 let target = null, sticker = null, arrived = -1e9;   // sticker: a plain one, up or waiting for her to be neutral
 let lines = {};
 
@@ -62,7 +63,14 @@ async function loadClip(r, name) {
   const img = await Promise.all([...Array(frames).keys()].map((i) => i + 1).concat("end").map(async (n) => {
     const i = new Image(); i.src = `${base}${n}.webp`; await i.decode(); return i;
   }));
-  r.addClip(name, img, box); clips[name] = { frames, pace };
+  let pieces = null;
+  if (LOOPS[name] && LOOPS[name].wrist) {                 // this one moves pieces of its own
+    const L = await (await fetch(base + "loop.json")).json(); pieces = {};
+    await Promise.all(Object.keys(L.layers).map(async (n) => {
+      const i = new Image(); pieces[n] = { img: i, box: L.layers[n] }; i.src = `${base}l_${n}.webp`; await i.decode();
+    }));
+  }
+  r.addClip(name, img, box, LOOPS[name], pieces); clips[name] = { frames, pace };
 }
 
 // Sticker pixels to window points: her feet at the stickers' place, as large as the stickers, which
@@ -250,12 +258,15 @@ addEventListener("pointermove", (e) => {
 const t0 = performance.now();
 function frame(now) {
   const key = pickSticker(now);
-  let kind = motionKind(key), age = (now - alertSince) / 1000;
+  let moves = null, kind = motionKind(key), age = (now - alertSince) / 1000;
   if (kind === "alert" && !opt.hops) kind = "calm";      // hops switched off
   if (react && react.hopFrom !== null && now - react.hopFrom < 800) { kind = "alert"; age = (now - react.hopFrom) / 1000; }
   if (rig) {                                             // hops wait until she has arrived in the pose
     const was = transit.clip;
-    transit.step((now - lastFrame) / 1000, target);
+    const dt = (now - lastFrame) / 1000, there = transit.clip && transit.p >= transit.end && LOOPS[transit.clip];
+    play.step(dt, there ? transit.clip : null, transit.clip === target && !opt.calm);
+    if (!play.busy || transit.clip === target) transit.step(dt, target);      // first back to the pose as it is, then away
+    if (kind === "working" && (!target || LOOPS[target])) moves = "calm";     // no bobbing where she does something herself
     if (was && !transit.clip && sticker) showSticker();
     if (transit.moving(target)) arrived = now;
     if (kind === "alert") {
@@ -264,8 +275,8 @@ function frame(now) {
     }
   }
   lean += (leanTarget - lean) * 0.06;
-  let m = motion(kind, (now - t0) / 1000, age, kind === "sleepy" ? lean * 0.3 : lean, opt.calm);
-  if (rig) m = carry.step((now - lastFrame) / 1000, kind, m);
+  let m = motion(moves || kind, (now - t0) / 1000, age, kind === "sleepy" ? lean * 0.3 : lean, opt.calm);
+  if (rig) m = carry.step((now - lastFrame) / 1000, moves || kind, m);
   const f = (now - changedAt) / 300, pop = !opt.calm && f < 1 && (!rig || sticker) ? 1 + 0.06 * Math.sin(Math.PI * f) : 1;
   $("body").style.transform =
     `translateY(${m.y.toFixed(2)}px) rotate(${m.rot.toFixed(2)}deg) scale(${(m.sx * pop).toFixed(4)}, ${(m.sy * pop).toFixed(4)})`;
@@ -277,7 +288,8 @@ function frame(now) {
     rig.setView(view(m));
     if (!transit.clip || transit.p < 1) rig.draw(pose);
     if (target && target !== transit.clip && !transit.clip) rig.prepare(target, 2);     // while she settles
-    if (transit.clip) rig.drawClip(transit.clip, transit.blend);
+    if (transit.clip && play.busy) rig.drawPose(transit.clip, play.state());
+    else if (transit.clip) rig.drawClip(transit.clip, transit.blend);
   }
   lastFrame = now;
   const lift = Math.min(1, -m.y / 30);
