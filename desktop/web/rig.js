@@ -91,18 +91,12 @@ vec4 S(sampler2D t) { return .25*(texture2D(t, vUv + .125*uD.xy + .375*uD.zw, -1
   + texture2D(t, vUv + .375*uD.xy - .125*uD.zw, -1.2) + texture2D(t, vUv - .375*uD.xy + .125*uD.zw, -1.2)); }
 void main() { gl_FragColor = uMa*S(uA) + uMb*S(uB); }`;
 
-// a pose's picture (or a piece of it) bent by up to 8 warps and moved as a whole: see loops.js
-const WARPS = 8, END_SCALE = 0.6;      // END_SCALE: pixels of end.webp per sticker pixel (OUT_SCALE in build_clip.py)
+// a picture of a pose, or a piece of one, moved as a whole (uX, uY: an affine map in sticker pixels)
+const END_SCALE = 0.6;      // pixels of end.webp per sticker pixel (OUT_SCALE in build_clip.py)
 const VERT_P = `
-attribute vec2 aPos; uniform vec4 uBox, uSeg[8], uR[8], uM[8]; uniform vec3 uVx, uVy, uX, uY; varying vec2 vUv;
+attribute vec2 aPos; uniform vec4 uBox; uniform vec3 uVx, uVy, uX, uY; varying vec2 vUv;
 void main() {
-  vUv = aPos*.5 + .5; vec2 p = uBox.xy + vUv*uBox.zw, q = p;
-  for (int i = 0; i < 8; i++) {                          // uR: full within, none beyond, centre; uM: turn and grow, shift
-    vec2 ab = uSeg[i].zw - uSeg[i].xy, d = p - uSeg[i].xy, r = p - uR[i].zw;
-    d -= ab*clamp(dot(d, ab)/max(dot(ab, ab), 1.), 0., 1.);
-    q += (1. - smoothstep(uR[i].x, uR[i].y, length(d)))*(vec2(uM[i].x*r.x - uM[i].y*r.y, uM[i].y*r.x + uM[i].x*r.y) - r + uM[i].zw);
-  }
-  vec3 s = vec3(dot(uX, vec3(q, 1.)), dot(uY, vec3(q, 1.)), 1.);
+  vUv = aPos*.5 + .5; vec3 p = vec3(uBox.xy + vUv*uBox.zw, 1.), s = vec3(dot(uX, p), dot(uY, p), 1.);
   gl_Position = vec4(dot(uVx, s), dot(uVy, s), 0., 1.);
 }`;
 
@@ -178,7 +172,7 @@ export class Rig {
       const eye = n === "eyes" || n === "lash";
       this.mesh[n] = grid(gl, man.layers[n === "eyes" ? "white" : n], eye ? 4 : STEP, eye ? lids : null);
     }
-    this.quad = grid(gl, [-1, -1, 2, 2], 2); this.fine = grid(gl, [-1, -1, 2, 2], 2 / 110);
+    this.quad = grid(gl, [-1, -1, 2, 2], 2);
     this.fbTex = gl.createTexture(); this.fb = gl.createFramebuffer();
   }
 
@@ -193,9 +187,10 @@ export class Rig {
   }
 
   // the pictures of a clip (frames, then the sticker) and their box in sticker pixels
-  // loop: the pose's entry of LOOPS; pieces: { name: { img, box } } for the ones it moves on their own
-  addClip(name, img, box, loop = null, pieces = null) {
-    this.clips[name] = { img: pieces ? img.concat(Object.values(pieces).map((p) => p.img)) : img, end: img.length - 1, box, loop, pieces, tex: [] };
+  // extra: what she does in the pose (loops.js): { loop, img: { a_left: picture, ... }, box: { e_blink: box, ... } }
+  addClip(name, img, box, extra = null) {
+    const names = extra ? Object.keys(extra.img) : [];
+    this.clips[name] = { img: img.concat(names.map((n) => extra.img[n])), box, end: img.length - 1, extra, at: Object.fromEntries(names.map((n, i) => [n, img.length + i])), tex: [] };
   }
 
   // Brings a clip into graphics memory, `most` pictures a call so that no frame is held up, and
@@ -297,48 +292,33 @@ export class Rig {
     this.drawMesh(this.quad); gl.disable(gl.BLEND);
   }
 
-  // She stays in the pose of a clip and moves as `state` (Play.state() of loops.js) says.
+  // She stays in the pose of a clip and does what `state` (Play.state() of loops.js) says.
   drawPose(name, state) {
     const gl = this.gl, c = this.clips[name];
     if (this.lost || !this.w || !c) return;
     this.prepare(name);
-    const L = c.loop, E = END_SCALE, X = (x) => c.box[0] + x / E, Y = (y) => c.box[1] + y / E, { p, u } = this.pPose;
+    const L = c.extra.loop, E = END_SCALE, { p, u } = this.pPose;
     gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, this.w, this.h);
     gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    gl.useProgram(p); gl.uniform3f(u.uVx, ...this.vx); gl.uniform3f(u.uVy, ...this.vy);
-    // 2 x 3 matrices [a, b, c, d, e, f]: x = a x + c y + e, y = b x + d y + f
-    const turn = (deg, [cx, cy], dx = 0, dy = 0, sx = 1, sy = sx) => {
-      const a = deg * Math.PI / 180, k = Math.cos(a), n = Math.sin(a), A = k * sx, B = n * sx, C = -n * sy, D = k * sy;
-      return [A, B, C, D, cx - A * cx - C * cy + dx / E, cy - B * cx - D * cy + dy / E];
-    };
-    const mul = (M, N) => [M[0] * N[0] + M[2] * N[1], M[1] * N[0] + M[3] * N[1], M[0] * N[2] + M[2] * N[3], M[1] * N[2] + M[3] * N[3],
-      M[0] * N[4] + M[2] * N[5] + M[4], M[1] * N[4] + M[3] * N[5] + M[5]];
-    const seg = new Float32Array(4 * WARPS), r = new Float32Array(4 * WARPS), m = new Float32Array(4 * WARPS), none = new Float32Array(4 * WARPS);
-    for (let i = 0; i < WARPS; i++) { r[4 * i + 1] = 1; m[4 * i] = none[4 * i] = 1; seg[4 * i] = seg[4 * i + 2] = -1e4; seg[4 * i + 1] = seg[4 * i + 3] = -1e4; }
-    L.warps.forEach((w, i) => {
-      const [deg, dx, dy, s] = state.w[i], a = deg * Math.PI / 180;
-      seg.set([X(w.a[0]), Y(w.a[1]), X(w.b[0]), Y(w.b[1])], 4 * i); r.set([w.r[0] / E, w.r[1] / E, X(w.c[0]), Y(w.c[1])], 4 * i);
-      m.set([s * Math.cos(a), s * Math.sin(a), dx / E, dy / E], 4 * i);
-    });
-    gl.uniform4fv(u["uSeg[0]"], seg); gl.uniform4fv(u["uR[0]"], r);
-    const b = state.body, body = turn(b.turn, [X(L.feet[0]), Y(L.feet[1])], 0, b.dy, b.sx, b.sy);
-    const dx = [this.vx[0], this.vx[1]], n = Math.hypot(...dx), px = 1 / this.k;
-    const one = (i, box, M, alpha, bend) => {
+    gl.useProgram(p); gl.uniform3f(u.uVx, ...this.vx); gl.uniform3f(u.uVy, ...this.vy); gl.uniform1f(u.uMb, 0);
+    const a0 = [this.vx[0], this.vx[1]], n = Math.hypot(...a0), px = 1 / this.k;
+    // picture i in its box, turned by deg about (cx, cy), scaled, shifted
+    const one = (i, box, cx, cy, deg, dx, dy, sx, sy, alpha) => {
       if (alpha < 0.004) return;
-      gl.uniform4f(u.uBox, ...box); gl.uniform3f(u.uX, M[0], M[2], M[4]); gl.uniform3f(u.uY, M[1], M[3], M[5]); gl.uniform4fv(u["uM[0]"], bend ? m : none);
-      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, c.tex[i]); gl.uniform1i(u.uB, 1);
-      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, c.tex[i]); gl.uniform1i(u.uA, 0); gl.uniform1f(u.uMa, alpha); gl.uniform1f(u.uMb, 0);
-      gl.uniform4f(u.uD, px * dx[0] / n / box[2], px * dx[1] / n / box[3], -px * dx[1] / n / box[2], px * dx[0] / n / box[3]);
-      this.drawMesh(this.fine);
+      const a = deg * Math.PI / 180, k = Math.cos(a), z = Math.sin(a), A = k * sx, B = z * sx, C = -z * sy, D = k * sy;
+      gl.uniform4f(u.uBox, ...box); gl.uniform3f(u.uX, A, C, cx - A * cx - C * cy + dx); gl.uniform3f(u.uY, B, D, cy - B * cx - D * cy + dy);
+      for (const [unit, loc] of [[1, u.uB], [0, u.uA]]) { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, c.tex[i]); gl.uniform1i(loc, unit); }
+      gl.uniform1f(u.uMa, alpha);
+      gl.uniform4f(u.uD, px * a0[0] / n / box[2], px * a0[1] / n / box[3], -px * a0[1] / n / box[2], px * a0[0] / n / box[3]);
+      this.drawMesh(this.quad);
     };
-    if (!c.pieces) one(c.end, c.box, body, 1, true);
-    else {
-      const w = L.warps[0], [deg, ax, ay] = state.w[0], arm = mul(body, turn(deg, [X(w.c[0]), Y(w.c[1])], ax, ay));
-      const at = [X(L.wrist[0]), Y(L.wrist[1])];
-      Object.entries(c.pieces).forEach(([k, piece], i) => {
-        const v = state.layers[k.replace(/_back$/, "")] || [0, 0, 0, 1], held = k.startsWith("hand") || k === "hit";     // these go with her hand
-        one(c.end + 1 + i, piece.box, k === "her" ? body : held ? mul(arm, turn(v[0], at)) : turn(v[0], at, v[1], v[2]), v[3], k === "her");
-      });
+    const b = state.body, fx = c.box[0] + L.feet[0] / E, fy = c.box[1] + L.feet[1] / E;
+    const her = (i, box) => one(i, box, fx, fy, b.turn, 0, 0, b.sx, b.sy, 1);
+    her(state.frame ? c.at["a_" + state.frame] : c.end, c.box);
+    for (const k of state.patches) her(c.at["e_" + k], c.extra.box["e_" + k]);
+    for (const k in state.pieces) {
+      const [dx, dy, deg, alpha] = state.pieces[k], q = c.extra.box["l_" + k];
+      one(c.at["l_" + k], q, q[0] + q[2] / 2, q[1] + q[3] / 2, deg, dx / E, dy / E, 1, 1, alpha);
     }
     gl.disable(gl.BLEND);
   }

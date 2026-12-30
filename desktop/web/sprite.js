@@ -63,14 +63,16 @@ async function loadClip(r, name) {
   const img = await Promise.all([...Array(frames).keys()].map((i) => i + 1).concat("end").map(async (n) => {
     const i = new Image(); i.src = `${base}${n}.webp`; await i.decode(); return i;
   }));
-  let pieces = null;
-  if (LOOPS[name] && LOOPS[name].wrist) {                 // this one moves pieces of its own
-    const L = await (await fetch(base + "loop.json")).json(); pieces = {};
-    await Promise.all(Object.keys(L.layers).map(async (n) => {
-      const i = new Image(); pieces[n] = { img: i, box: L.layers[n] }; i.src = `${base}l_${n}.webp`; await i.decode();
+  const loop = LOOPS[name]; let extra = null;
+  if (loop) {                                             // the pictures of what she does there
+    const L = await (await fetch(base + "loop.json")).json(); extra = { loop, img: {}, box: {} };
+    for (const n in L.patches) extra.box["e_" + n] = L.patches[n];
+    for (const n in L.pieces) extra.box["l_" + n] = L.pieces[n];
+    await Promise.all(loop.frames.map((n) => "a_" + n).concat(Object.keys(extra.box)).map(async (n) => {
+      const i = extra.img[n] = new Image(); i.src = `${base}${n}.webp`; await i.decode();
     }));
   }
-  r.addClip(name, img, box, LOOPS[name], pieces); clips[name] = { frames, pace };
+  r.addClip(name, img, box, extra); clips[name] = { frames, pace };
 }
 
 // Sticker pixels to window points: her feet at the stickers' place, as large as the stickers, which
