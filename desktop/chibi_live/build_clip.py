@@ -17,7 +17,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageFilter
 from scipy import ndimage as ni
 from skimage.feature import match_template
 
@@ -137,6 +137,9 @@ def main():
     def save(k):
         im = Image.fromarray(np.clip(frames[k][y0:y1, x0:x1], 0, 255).astype(np.uint8), "RGBA").convert("RGBa")
         im = im.resize((round((x1 - x0) * OUT_SCALE), round((y1 - y0) * OUT_SCALE)), Image.LANCZOS).convert("RGBA")
+        a = im.getchannel("A")                         # a little sharpening, for what the scaling softens
+        im = im.convert("RGB").filter(ImageFilter.UnsharpMask(1.2, 70, 0))
+        im.putalpha(a)
         im.save(os.path.join(out, "%s.webp" % ("end" if k == 4 else k + 1)), quality=90, method=4)
     with ThreadPoolExecutor(5) as ex:
         list(ex.map(save, range(5)))

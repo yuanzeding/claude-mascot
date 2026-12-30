@@ -1,7 +1,9 @@
 // Draws the live chibi: layers cut from one sticker (../chibi_live/, see build_layers.py there),
 // each on a mesh bent in the vertex shader, eyes whose irises move and lids close, and the
 // sticker's white border drawn anew around whatever shape she has this frame.
-// All positions are pixels of the original sticker, y down.
+// All positions are pixels of the original sticker, y down; `view` places them in the window. The
+// canvas covers the window and never moves: her sway and hops are part of `view`, so the browser
+// copies the pixels as they are (a moving canvas is resampled every frame, which blurs it).
 
 const ORDER = ["back", "ribbon", "body", "face", "hair", "eyes", "lash", "flower"];
 //        parallax: how much the layer follows a turn of the head; head: moves with the head; hair: sways
@@ -12,11 +14,10 @@ const LAYER = {
 };
 const STEP = 20;          // mesh cell, px
 const BORDER = 17;        // width of the white border, px
-export const PAD = 40;    // room around the sticker for movement, px
 
 const VERT = `
 attribute vec2 aPos; attribute vec3 aLid;     // for the eyes: the lid lines at this x (top, bottom, closed)
-uniform vec2 uSize, uYaw, uPar; uniform vec4 uBox, uFlags;   // flags: head, hair, ribbon, body
+uniform vec2 uYaw, uPar; uniform vec3 uVx, uVy; uniform vec4 uBox, uFlags;   // flags: head, hair, ribbon, body
 uniform float uT, uAmp, uRoll, uBreath, uSway, uLift, uRib, uBlink, uLash;
 varying vec2 vUv, vP; varying vec3 vLid;
 vec2 turn(vec2 q, vec2 c, float a) { q -= c; return c + vec2(q.x*cos(a) - q.y*sin(a), q.x*sin(a) + q.y*cos(a)); }
@@ -45,8 +46,8 @@ void main() {
     q.x += hem*(.3*uSway + uAmp*3.*sin(uT*1.25 - 1.2 + side*2.));
   }
   vUv = (p - uBox.xy)/uBox.zw; vP = p; vLid = aLid;
-  gl_Position = vec4((q.x + PAD)/uSize.x*2. - 1., 1. - (q.y + PAD)/uSize.y*2., 0., 1.);
-}`.replaceAll("PAD", PAD.toFixed(1));
+  gl_Position = vec4(dot(uVx, vec3(q, 1.)), dot(uVy, vec3(q, 1.)), 0., 1.);
+}`;
 const FRAG = `
 precision mediump float; varying vec2 vUv; uniform sampler2D uTex;
 void main() { gl_FragColor = texture2D(uTex, vUv, -.6); }`;
@@ -67,7 +68,7 @@ void main() {
 const VERT_Q = `attribute vec2 aPos; varying vec2 vUv; void main() { vUv = aPos*.5 + .5; gl_Position = vec4(aPos, 0., 1.); }`;
 // white border: anything within uR of her (the white gaps between curls are part of the layers)
 const FRAG_OUT = `
-precision mediump float; varying vec2 vUv; uniform sampler2D uTex; uniform vec2 uR;
+precision mediump float; varying vec2 vUv; uniform sampler2D uTex; uniform vec2 uR, uPx;
 float A(vec2 d) { return texture2D(uTex, vUv + d*uR).a; }
 void main() {
   vec4 c = texture2D(uTex, vUv); float o = c.a;
@@ -75,8 +76,20 @@ void main() {
     for (int i = 0; i < 20; i++) { float a = float(i)*.314159; vec2 d = vec2(cos(a), sin(a));
       o = max(o, max(A(d), max(A(d*.7), A(d*.35)))); }
   }
+  // a little sharpening, for what the scaling down softens
+  vec4 n = texture2D(uTex, vUv + vec2(uPx.x, 0.)) + texture2D(uTex, vUv - vec2(uPx.x, 0.))
+         + texture2D(uTex, vUv + vec2(0., uPx.y)) + texture2D(uTex, vUv - vec2(0., uPx.y));
+  if (c.a > .99 && n.a > 3.96) c.rgb = clamp(c.rgb + SHARP*(c.rgb - .25*n.rgb), 0., 1.);
   gl_FragColor = c + vec4(vec3(.99), 1.)*(o - c.a);
-}`;
+}`.replace("SHARP", "0.45");
+// two pictures of a clip, mixed; four samples a pixel
+const VERT_C = `attribute vec2 aPos; uniform vec4 uBox; uniform vec3 uVx, uVy; varying vec2 vUv;
+void main() { vUv = aPos*.5 + .5; vec3 q = vec3(uBox.xy + vUv*uBox.zw, 1.); gl_Position = vec4(dot(uVx, q), dot(uVy, q), 0., 1.); }`;
+const FRAG_C = `
+precision mediump float; varying vec2 vUv; uniform sampler2D uA, uB; uniform float uMa, uMb; uniform vec4 uD;  // uD: uv per pixel, x and y
+vec4 S(sampler2D t) { return .25*(texture2D(t, vUv + .125*uD.xy + .375*uD.zw, -1.2) + texture2D(t, vUv - .125*uD.xy - .375*uD.zw, -1.2)
+  + texture2D(t, vUv + .375*uD.xy - .125*uD.zw, -1.2) + texture2D(t, vUv - .375*uD.xy + .125*uD.zw, -1.2)); }
+void main() { gl_FragColor = uMa*S(uA) + uMb*S(uB); }`;
 
 const lerpAt = (xs, ys, x) => {
   if (x <= xs[0]) return ys[0];
@@ -126,7 +139,7 @@ export class Rig {
   }
 
   constructor(canvas, man, img) {
-    this.canvas = canvas; this.man = man; this.size = man.size.map((v) => v + 2 * PAD); this.img = img; this.lost = false;
+    this.canvas = canvas; this.man = man; this.clips = {}; this.img = img; this.lost = false;
     const o = { alpha: true, premultipliedAlpha: true, antialias: false, depth: false };
     this.gl = canvas.getContext("webgl2", o) || canvas.getContext("webgl", o);
     if (!this.gl) throw new Error("no WebGL");
@@ -138,16 +151,11 @@ export class Rig {
   setup() {
     const gl = this.gl, man = this.man, two = typeof WebGL2RenderingContext !== "undefined" && gl instanceof WebGL2RenderingContext;
     this.pLayer = program(gl, VERT, FRAG); this.pEyes = program(gl, VERT, FRAG_EYES); this.pOut = program(gl, VERT_Q, FRAG_OUT);
+    this.pClip = program(gl, VERT_C, FRAG_C);
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
-    this.tex = {};
-    for (const n in this.img) {
-      this.tex[n] = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, this.tex[n]);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, this.img[n]);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-      if (two) gl.generateMipmap(gl.TEXTURE_2D);        // WebGL 1 has none for these sizes
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, two ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
-    }
+    this.tex = {}; this.two = two;
+    for (const n in this.img) this.tex[n] = this.texture(this.img[n]);
+    for (const n in this.clips) this.clips[n].tex = this.clips[n].img.map((i) => this.texture(i));
     const mid = (man.eyes[0].x[man.eyes[0].x.length - 1] + man.eyes[1].x[0]) / 2;
     const lids = (x) => { const e = man.eyes[x < mid ? 0 : 1]; return [lerpAt(e.x, e.top, x), lerpAt(e.bx, e.bot, x), lerpAt(e.bx, e.shut, x)]; };
     this.mesh = {};
@@ -159,11 +167,32 @@ export class Rig {
     this.fbTex = gl.createTexture(); this.fb = gl.createFramebuffer();
   }
 
+  texture(img) {
+    const gl = this.gl, t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    if (this.two) gl.generateMipmap(gl.TEXTURE_2D);        // WebGL 1 has none for these sizes
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, this.two ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
+    return t;
+  }
+
+  // the pictures of a clip (frames, then the sticker) and their box in sticker pixels
+  addClip(name, img, box) { this.clips[name] = { img, box, tex: img.map((i) => this.texture(i)) }; }
+
+  // view: [a, b, c, d, e, f], sticker pixels to window points: X = a x + c y + e, Y = b x + d y + f
+  setView(v) {
+    this.k = Math.hypot(v[0], v[1]) * this.w / this.cssW;             // canvas pixels per sticker pixel
+    this.vx = [2 * v[0] / this.cssW, 2 * v[2] / this.cssW, 2 * v[4] / this.cssW - 1];
+    this.vy = [-2 * v[1] / this.cssH, -2 * v[3] / this.cssH, 1 - 2 * v[5] / this.cssH];
+  }
+
   resize(cssW, cssH, dpr) {
+    this.cssW = cssW; this.cssH = cssH;
     const w = Math.round(cssW * dpr), h = Math.round(cssH * dpr);
     if (w === this.w && h === this.h) return;
     const gl = this.gl; this.w = w; this.h = h; this.canvas.width = w; this.canvas.height = h;
-    this.ss = Math.min(2, 2048 / Math.max(w, h));       // drawn at twice the size, then averaged
+    this.ss = 1;                                        // the layers are smooth-edged: no need to draw larger
     this.fw = Math.round(w * this.ss); this.fh = Math.round(h * this.ss);
     gl.bindTexture(gl.TEXTURE_2D, this.fbTex);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, this.fw, this.fh, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
@@ -181,15 +210,10 @@ export class Rig {
     gl.drawElements(gl.TRIANGLES, m.n, gl.UNSIGNED_SHORT, 0);
   }
 
-  clear() {
-    const gl = this.gl;
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
-  }
-
   // m: the numbers from RigMotion.step()
   draw(m) {
     if (this.lost || !this.w) return;
-    const gl = this.gl, [W, H] = this.size, L = this.man.layers;
+    const gl = this.gl, L = this.man.layers;
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.fb); gl.viewport(0, 0, this.fw, this.fh);
     gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
     gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
@@ -197,7 +221,7 @@ export class Rig {
       const eyes = n === "eyes", { p, u } = eyes ? this.pEyes : this.pLayer, o = LAYER[n], box = L[eyes ? "white" : n];
       gl.useProgram(p);
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.tex[eyes ? "white" : n]); gl.uniform1i(u.uTex, 0);
-      gl.uniform2f(u.uSize, W, H); gl.uniform4f(u.uBox, ...box);
+      gl.uniform3f(u.uVx, ...this.vx); gl.uniform3f(u.uVy, ...this.vy); gl.uniform4f(u.uBox, ...box);
       gl.uniform2f(u.uYaw, m.yaw, m.pitch); gl.uniform2f(u.uPar, o.par || 0, o.parLow ?? o.par ?? 0);
       gl.uniform4f(u.uFlags, o.head || 0, o.hair || 0, o.ribbon || 0, o.body || 0);
       gl.uniform1f(u.uT, m.t); gl.uniform1f(u.uAmp, m.amp); gl.uniform1f(u.uRoll, m.roll); gl.uniform1f(u.uBreath, m.breath);
@@ -206,13 +230,39 @@ export class Rig {
       if (eyes) {
         gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.tex.iris); gl.uniform1i(u.uIris, 1);
         gl.uniform4f(u.uIrisBox, ...L.iris); gl.uniform2f(u.uGaze, 8 * m.gazeX, 5 * m.gazeY);
-        gl.uniform1f(u.uSoft, Math.max(0.8, (0.6 * W) / this.fw));
+        gl.uniform1f(u.uSoft, Math.max(0.8, 0.6 / (this.k * this.ss)));
       }
       this.drawMesh(this.mesh[n]);
     }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, this.w, this.h); gl.disable(gl.BLEND);
     gl.useProgram(this.pOut.p); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.fbTex);
-    gl.uniform1i(this.pOut.u.uTex, 0); gl.uniform2f(this.pOut.u.uR, BORDER / W, BORDER / H);
-    this.drawMesh(this.quad);
+    gl.uniform1i(this.pOut.u.uTex, 0); gl.uniform2f(this.pOut.u.uR, BORDER * this.k / this.w, BORDER * this.k / this.h);
+    gl.uniform2f(this.pOut.u.uPx, 1 / this.w, 1 / this.h);
+    gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+    const [W, H] = this.man.size, M = 60, xs = [], ys = [];          // only where she can be: the border pass is the costly one
+    for (const [x, y] of [[-M, -M], [W + M, -M], [-M, H + M], [W + M, H + M]]) {
+      xs.push((this.vx[0] * x + this.vx[1] * y + this.vx[2] + 1) / 2 * this.w); ys.push((this.vy[0] * x + this.vy[1] * y + this.vy[2] + 1) / 2 * this.h);
+    }
+    const x0 = Math.max(0, Math.floor(Math.min(...xs))), y0 = Math.max(0, Math.floor(Math.min(...ys)));
+    gl.enable(gl.SCISSOR_TEST); gl.scissor(x0, y0, Math.max(0, Math.ceil(Math.max(...xs)) - x0), Math.max(0, Math.ceil(Math.max(...ys)) - y0));
+    this.drawMesh(this.quad); gl.disable(gl.SCISSOR_TEST);
+  }
+
+  // Pictures `from` and `to` of a clip (1 .. frames, then the sticker), `mix` of the later one.
+  // from = 0 is the rig: call draw() first, it is mixed in here.
+  drawClip(name, { from, to, mix }) {
+    const gl = this.gl, c = this.clips[name];
+    if (this.lost || !this.w || !c) return;
+    const { p, u } = this.pClip, [, , bw, bh] = c.box, r = 1 / this.k, dx = [this.vx[0], this.vx[1]], n = Math.hypot(...dx);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, this.w, this.h);
+    if (from > 0) { gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.disable(gl.BLEND); }
+    else { gl.enable(gl.BLEND); gl.blendColor(0, 0, 0, 1 - mix); gl.blendFunc(gl.ONE, gl.CONSTANT_ALPHA); }
+    gl.useProgram(p); gl.uniform4f(u.uBox, ...c.box); gl.uniform3f(u.uVx, ...this.vx); gl.uniform3f(u.uVy, ...this.vy);
+    const tex = (unit, loc, i) => { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, c.tex[i]); gl.uniform1i(loc, unit); };
+    tex(0, u.uA, Math.max(0, from - 1)); tex(1, u.uB, to - 1);
+    gl.uniform1f(u.uMa, from > 0 ? 1 - mix : 0); gl.uniform1f(u.uMb, mix);
+    // one canvas pixel to the right and down, in the clip's texture (she only turns by a few degrees)
+    gl.uniform4f(u.uD, r * dx[0] / n / bw, r * dx[1] / n / bh, -r * dx[1] / n / bw, r * dx[0] / n / bh);
+    this.drawMesh(this.quad); gl.disable(gl.BLEND);
   }
 }

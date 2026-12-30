@@ -100,6 +100,7 @@ chin=ni.binary_dilation(low,iterations=9)&hair&(lum<120)&(yy>512)&(xx>522)&(xx<7
 # keep only pixels directly under the face
 chin&=ni.binary_dilation(low,structure=np.ones((13,1)),origin=(0,0))
 face|=chin
+face|=ni.binary_closing(face,structure=np.ones((11,3)))&hair&(yy>505)&(xx>520)&(xx<796)     # no gap between skin and chin line
 # thin lines drawn on the skin (lid creases) belong to the face, not to the hair
 crease=poly([(488,398),(520,380),(560,380),(590,396),(596,412),(570,402),(530,392)])|poly([(684,396),(700,372),(728,354),(770,352),(790,360),(757,362),(728,366),(702,384),(690,404)])
 face|=crease&hair&~eyeall&((r-b)<175)

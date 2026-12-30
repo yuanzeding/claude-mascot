@@ -224,8 +224,10 @@ class Api:
     def __init__(self, app):
         self._app = app
 
-    def ready(self):
+    def ready(self, info=""):
         a = self._app
+        if info:
+            print("[mascot] page: %s" % str(info)[:200], flush=True)
         a.page_ready = True
         return {"settings": a.page_settings(), "state": a.state()}
 
