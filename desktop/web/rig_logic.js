@@ -40,22 +40,24 @@ export class Carry {
 }
 
 // Moving between the neutral pose (the rig) and a sticker's pose through its clip of in-between
-// frames. The place on the clip is one number p: 0 = neutral, 1..FRAMES = the frames, END = the
-// sticker. It only ever moves along the clip, so a change of mind turns her around where she is,
+// frames. The place on the clip is one number p: 0 = neutral, then the frames, end = the sticker
+// (the clip's number of frames + 1). It only ever moves along the clip, so a change of mind turns her around where she is,
 // and from one pose to another she passes through neutral. rest (0..1): the rig brought to its
 // still pose, as frame 1 begins there.
-export const FRAMES = 4, END = FRAMES + 1;
 export class Transit {
-  constructor({ stepS = 0.095, settleS = 0.14, wakeS = 0.6 } = {}) {
-    Object.assign(this, { stepS, settleS, wakeS, clip: null, p: 0, rest: 0 });
+  // frames: { clip name: its number of frames }; with more of them each is shown for a shorter time
+  constructor(frames = {}, { settleS = 0.14, wakeS = 0.6 } = {}) {
+    Object.assign(this, { frames, settleS, wakeS, clip: null, p: 0, rest: 0 });
   }
-  jump(clip) { this.clip = clip; this.p = clip ? END : 0; this.rest = clip ? 1 : 0; }
+  get end() { return (this.frames[this.clip] || 4) + 1; }
+  get stepS() { return this.end > 6 ? 0.07 : 0.095; }
+  jump(clip) { this.clip = clip; this.p = clip ? this.end : 0; this.rest = clip ? 1 : 0; }
   // target: the clip to be at the end of, or null for neutral
   step(dt, target) {
     if (this.clip && this.clip !== target) {
       this.p -= dt / this.stepS;
       if (this.p <= 0) { this.p = 0; this.clip = null; }
-    } else if (this.clip) this.p = Math.min(END, this.p + dt / this.stepS);
+    } else if (this.clip) this.p = Math.min(this.end, this.p + dt / this.stepS);
     else if (target) {
       this.rest = Math.min(1, this.rest + dt / this.settleS);
       if (this.rest === 1) this.clip = target;
@@ -63,10 +65,10 @@ export class Transit {
     return this;
   }
   // on the way to `target` (or back), settling included
-  moving(target) { return this.clip !== target || (this.clip !== null && this.p < END); }
+  moving(target) { return this.clip !== target || (this.clip !== null && this.p < this.end); }
   // the two pictures on screen and the share of the later one: each is held, then dissolves into the next
   get blend() {
-    const i = Math.min(END - 1, Math.floor(this.p)), f = clamp((this.p - i - 0.6) / 0.4, 0, 1);
+    const i = Math.min(this.end - 1, Math.floor(this.p)), f = clamp((this.p - i - 0.6) / 0.4, 0, 1);
     return { from: i, to: i + 1, mix: f * f * (3 - 2 * f) };
   }
 }

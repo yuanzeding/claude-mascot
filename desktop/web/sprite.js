@@ -31,7 +31,8 @@ const LIVE = "@live";
 let rig = null, rigMotion = null, look = [0, 0], lastFrame = 0;
 const density = () => Math.max(2, window.devicePixelRatio || 1);   // canvas pixels per screen point
 // stickers she moves into through in-between frames (set.live.clips), (see rig.js)
-const clips = {}, transit = new Transit(), carry = new Carry();
+const clips = {}, transit = new Transit(clips),     // clips: name -> number of frames
+   carry = new Carry();
 let target = null, sticker = null, arrived = -1e9;   // sticker: a plain one, up or waiting for her to be neutral
 let lines = {};
 
@@ -61,7 +62,7 @@ async function loadClip(r, name) {
   const img = await Promise.all([...Array(frames).keys()].map((i) => i + 1).concat("end").map(async (n) => {
     const i = new Image(); i.src = `${base}${n}.webp`; await i.decode(); return i;
   }));
-  r.addClip(name, img, box); clips[name] = true;
+  r.addClip(name, img, box); clips[name] = frames;
 }
 
 // Sticker pixels to window points: her feet at the stickers' place, as large as the stickers, which
