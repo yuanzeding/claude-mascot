@@ -175,6 +175,21 @@ def cursor_reader():
     return read
 
 
+# ---------------------------------------------------------------- screens
+MIN_VISIBLE = 60    # px of the window that must be on some screen, each way
+
+
+def on_screen(x, y, w, h, screens, cocoa=IS_MAC):
+    """Is a window at (x, y), from the top left of the first (main) screen, visible on one of
+    `screens`? macOS gives the screens from the bottom left of the main one."""
+    for s in screens:
+        top = screens[0].height - (s.y + s.height) if cocoa else s.y
+        if (min(x + w, s.x + s.width) - max(x, s.x) >= min(MIN_VISIBLE, w)
+                and min(y + h, top + s.height) - max(y, top) >= min(MIN_VISIBLE, h)):
+            return True
+    return False
+
+
 # ---------------------------------------------------------------- JS bridge
 CHARACTERS = [("chibi", "Q版 Claude大小姐 (stickers)"), ("chibi_live", "Q版 Claude大小姐 (live, prototype)"),
               ("crosspet", "CrossPet Claude (stickers)"),
@@ -716,6 +731,30 @@ class App:
             pass
         return self.pos
 
+    def screens(self):
+        try:
+            return list(self.webview.screens)
+        except Exception:
+            return []
+
+    def home_pos(self, screens):
+        """Where she stands by default: the lower right of the main screen."""
+        if not screens:
+            return 200, 200
+        s = screens[0]
+        return int(max(0, s.width - self.W - 40)), int(max(40, s.height - self.H - 90))
+
+    def bring_back(self):
+        """Her screen was unplugged: move her to the main one."""
+        screens = self.screens()
+        if self.pos and screens and not on_screen(*self.pos, self.W, self.H, screens):
+            x, y = self.home_pos(screens)
+            try:
+                self.window.move(x, y)
+                self.pos = (x, y)
+            except Exception:
+                pass
+
     def save_cfg_now(self):
         if self.pos:                       # the last position the loop saw: never asks the window
             self.cfg["live2d_pos"] = list(self.pos)
@@ -752,6 +791,7 @@ class App:
         except Exception:
             time.sleep(3)
         last_state, last_save, last_details, last_pos = 0.0, time.time(), 0.0, 0.0
+        last_screens = time.time()
         while self.running:
             got = False
             try:
@@ -770,6 +810,9 @@ class App:
             if now - last_pos > 0.5:
                 last_pos = now
                 self.read_pos()
+            if now - last_screens > 5:
+                last_screens = now
+                self.bring_back()
             if self.page_ready and (got or now - last_state > 1.0):
                 self.js("window.mascot && window.mascot.update(%s)" % json.dumps(self.state()))
                 last_state = now
@@ -793,19 +836,20 @@ class App:
         srv = start_server()
         self.base_url = "http://127.0.0.1:%d" % srv.server_address[1]
         url = self.base_url + self.page
-        x, y = self.cfg.get("live2d_pos", (None, None))
-        if x is not None:
-            self.pos = (x, y)
+        screens = self.screens()
+        x, y = self.cfg.get("live2d_pos") or (None, None)
+        if x is not None and screens and not on_screen(x, y, self.W, self.H, screens):
+            print("[mascot] her last place (%s, %s) is on no screen now: back to the main one" % (x, y), flush=True)
+            x = None                       # e.g. that screen was unplugged; pywebview would crash there
         if x is None:
-            try:
-                s = self.webview.screens[0]
-                x, y = s.width - self.W - 40, max(40, s.height - self.H - 90)
-            except Exception:
-                x, y = 200, 200
+            x, y = self.home_pos(screens)
+        self.pos = (x, y)
+        # positions count from the main screen; without this pywebview takes the one with the focus
+        where = {"screen": screens[0]} if screens and getattr(screens[0], "frame", None) is not None else {}
         self.window = self.webview.create_window(
             "Claude mascot", url, js_api=Api(self), width=self.W, height=self.H, x=x, y=y,
             resizable=False, frameless=True, transparent=True, on_top=True, easy_drag=False,
-            background_color="#FFFFFF")
+            background_color="#FFFFFF", **where)
         print("[mascot] %s character, window %dx%d at +%s+%s; polling %s every %gs. Ctrl-C here to quit." % (
             self.character, self.W, self.H, x, y, "demo data" if self.args.demo else self.args.host,
             self.args.interval), flush=True)
