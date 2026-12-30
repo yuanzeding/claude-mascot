@@ -6,6 +6,8 @@
 import { SETS, lineKey } from "./sprite_sets.js";
 import { spriteKey, poolFor, choose, maySwitch, motionKind, motion, leanFromOffset, rotateMs, ALERTS }
   from "./sprite_logic.js";
+import { Rig, PAD } from "./rig.js";
+import { RigMotion, lookFromOffset } from "./rig_logic.js";
 
 const $ = (id) => document.getElementById(id);
 const api = () => (window.pywebview && window.pywebview.api) || null;
@@ -24,6 +26,9 @@ let alertSince = 0, alertId = null, sayUntil = 0, nextBlink = 0;
 const recent = [];                        // last pictures shown, newest last
 let lean = 0, leanTarget = 0, lastLook = 0;
 let front = $("imgA"), back = $("imgB");
+// the live rig ("@live" in a set's pools): drawn on a canvas in place of a sticker
+const LIVE = "@live";
+let rig = null, rigMotion = null, look = [0, 0], lastFrame = 0;
 let lines = {};
 
 // preload every sticker (and blink frames) so crossfades never wait for the disk
@@ -31,7 +36,18 @@ const all = new Set(Object.values(set.pools).flat().concat(Object.values(set.bli
 if (set.festival) for (const m of [1, 10, 12]) for (const d of [1, 2, 6, 24, 30, 31]) {
   const f = set.festival(new Date(2026, m - 1, d)); if (f) all.add(f);
 }
+all.delete(LIVE);
+if (set.live) all.add(set.live.still);
 for (const n of all) { const i = new Image(); i.src = set.src(n); }
+if (set.live) {
+  Rig.load($("live"), set.live.base).then((r) => {
+    const [w, h] = r.man.size, k = Math.min(Math.round(size * set.widthRatio) / w, size / h);   // like object-fit: contain
+    const cw = r.size[0] * k, ch = r.size[1] * k;
+    Object.assign($("live").style, { width: cw + "px", height: ch + "px", left: `calc(50% - ${cw / 2}px)`, bottom: -PAD * k + "px" });
+    r.css = [cw, ch]; rigMotion = new RigMotion(); rig = r;
+    if (curName === LIVE) { curName = null; show(LIVE); }
+  }).catch((e) => console.warn("live rig not available, showing stickers:", e));
+}
 if (set.linesUrl) fetch(set.linesUrl).then((r) => r.json()).then((j) => { lines = j.lines || {}; }).catch(() => {});
 
 function lineFor(pose) {
@@ -52,9 +68,15 @@ function show(name) {
   if (name === curName) return;
   curName = name; changedAt = performance.now();
   recent.push(name); if (recent.length > 8) recent.shift();
+  if (name === LIVE && rig) {
+    $("live").style.opacity = 1; front.style.opacity = back.style.opacity = 0;
+    back.onload = null;                              // a sticker still loading must not come up over her
+    return;
+  }
+  $("live").style.opacity = 0;
   const b = back;
   b.onload = () => { b.style.opacity = 1; front.style.opacity = 0; back = front; front = b; };
-  b.src = set.src(name);
+  b.src = set.src(name === LIVE ? set.live.still : name);
 }
 
 function effectiveKey(now) {
@@ -109,6 +131,14 @@ function setReact(key, ms, { hop = false, talk = false } = {}) {
   react = { key, until: now + ms, hopFrom: hop ? now : null, say: talk };
 }
 
+let lookMoved = -1e9;
+function setLook(dx, dy) {
+  leanTarget = leanFromOffset(dx);
+  const l = lookFromOffset(dx, dy);
+  if (Math.abs(l[0] - look[0]) + Math.abs(l[1] - look[1]) > 0.01) lookMoved = performance.now();
+  look = l;
+}
+
 window.mascot = {
   update(s) {
     state = s;
@@ -117,7 +147,7 @@ window.mascot = {
     if (id !== null && id !== alertId) { alertSince = performance.now(); react = null; }   // new alert: at once
     alertId = id;
   },
-  look(dx, dy) { leanTarget = leanFromOffset(dx); lastLook = performance.now(); },
+  look(dx, dy) { setLook(dx, dy); lastLook = performance.now(); },
   ack() { setReact("ack", 1800, { hop: true, talk: true }); },
   settings(o) {
     const calmChanged = !!o.calm !== opt.calm;
@@ -180,7 +210,7 @@ addEventListener("keydown", (e) => { if (e.key === "Escape") hideMenu(); });
 // fallback lean when Python cannot read the global cursor: follow it inside the window
 addEventListener("pointermove", (e) => {
   if (performance.now() - lastLook < 2000) return;
-  leanTarget = leanFromOffset(e.clientX - innerWidth / 2);
+  setLook(e.clientX - innerWidth / 2, e.clientY - innerHeight * 0.55);
 });
 
 // --- per frame
@@ -195,6 +225,13 @@ function frame(now) {
   const f = (now - changedAt) / 300, pop = !opt.calm && f < 1 ? 1 + 0.06 * Math.sin(Math.PI * f) : 1;
   $("body").style.transform =
     `translateY(${m.y.toFixed(2)}px) rotate(${m.rot.toFixed(2)}deg) scale(${(m.sx * pop).toFixed(4)}, ${(m.sy * pop).toFixed(4)})`;
+  if (rig && (curName === LIVE || now - changedAt < 400)) {     // also while she fades out
+    rig.resize(...rig.css, window.devicePixelRatio || 1);
+    rig.draw(rigMotion.step((now - lastFrame) / 1000, {
+      look: now - lookMoved < 6000 ? look : null,                  // a resting mouse: she looks around
+      mode: kind, lean: m.rot, hop: m.y * rig.man.size[1] / size * 0.6, still: opt.calm }));
+  }
+  lastFrame = now;
   const lift = Math.min(1, -m.y / 30);
   $("shadow").style.transform = `scale(${(1 - 0.35 * lift).toFixed(3)})`;
   $("shadow").style.opacity = (1 - 0.5 * lift).toFixed(3);

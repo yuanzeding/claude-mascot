@@ -3,7 +3,7 @@
 //   working:   working, thinking, reading, writing, running, web, delegating, compacting, error, asking
 //   alerts:    finished, needs_input, job_done, job_failed, handoff
 //   reactions: ack (alert dismissed), poke (clicked), greetings, bye
-// A key a set lacks falls back (see spriteKey). Art licenses: see each folder's ATTRIBUTION.txt.
+// A key a set lacks falls back (see spriteKey). "@live" is the live rig. Art licenses: see each folder's ATTRIBUTION.txt.
 
 function festival(d) {        // CrossPet's festival outfits, on fixed-date holidays only
   const m = d.getMonth() + 1, day = d.getDate();
@@ -142,3 +142,16 @@ SETS.clawd = {
 export function lineKey(pose) {
   return pose.replace(/-\d+$/, "").replace(/_(left|right)$/, "");
 }
+
+// The live chibi: one sticker cut into layers and moved like a puppet (rig.js). She is on screen
+// whenever nothing special happens, thinking and working included; the other states keep the stickers.
+SETS.chibi_live = {
+  ...SETS.chibi,
+  label: "Q版 Claude大小姐, live",
+  live: { base: "../chibi_live/", still: "stare" },
+  pools: {
+    ...SETS.chibi.pools,
+    idle: ["@live"], night: ["@live"], offline: ["@live"], thinking: ["@live"], working: ["@live"],
+  },
+  seasonal: undefined,
+};

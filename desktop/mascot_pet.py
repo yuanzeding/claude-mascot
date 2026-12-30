@@ -2,11 +2,13 @@
 """Claude 大小姐 as a live desktop mascot for your Claude Code sessions.
 
 A frameless, transparent, always-on-top window (pywebview, Safari's WebKit on a
-Mac) shows Claude 大小姐 and a status bubble. Three characters (Settings… in the
+Mac) shows Claude 大小姐 and a status bubble. The characters (Settings… in the
 right-click menu; every setting is remembered):
   chibi  (default) animated Q版 stickers: breathing, sway, lean toward the mouse,
          bobbing while Claude works, hops on alerts, crossfades between stickers.
          Art: Claude大小姐的日记本, CC BY-NC-SA 4.0 (chibi/ATTRIBUTION.txt).
+  chibi_live (prototype) one of those stickers as a live puppet: blinks, looks at the mouse,
+         turns her head, breathes, her hair and ribbon sway (chibi_live/ATTRIBUTION.txt).
   crosspet CrossPet's chibi Claude (CC BY-NC-SA 4.0, crosspet/ATTRIBUTION.txt), with a pose
          for each thing Claude does, blinking, greetings, festival outfits and lines.
   clawd  Clawd, ClawdMoji's animated pixel emoji (the character belongs to Anthropic; the
@@ -134,7 +136,7 @@ class _Handler(http.server.SimpleHTTPRequestHandler):
         super().__init__(*a, directory=HERE, **kw)
 
     def do_GET(self):  # serve only the page and the model, nothing else in this folder
-        if not self.path.startswith(("/web/", "/live2d/", "/chibi/", "/crosspet/", "/clawd/")) or ".." in self.path:
+        if not self.path.startswith(("/web/", "/live2d/", "/chibi/", "/chibi_live/", "/crosspet/", "/clawd/")) or ".." in self.path:
             self.send_error(404)
             return
         super().do_GET()
@@ -174,9 +176,10 @@ def cursor_reader():
 
 
 # ---------------------------------------------------------------- JS bridge
-CHARACTERS = [("chibi", "Q版 Claude大小姐 (stickers)"), ("crosspet", "CrossPet Claude (stickers)"),
+CHARACTERS = [("chibi", "Q版 Claude大小姐 (stickers)"), ("chibi_live", "Q版 Claude大小姐 (live, prototype)"),
+              ("crosspet", "CrossPet Claude (stickers)"),
               ("clawd", "Clawd (pixel crab, ClawdMoji)"), ("live2d", "Claude 大小姐 Live2D")]
-DEFAULT_SIZE = {"chibi": 160, "crosspet": 170, "clawd": 128, "live2d": 300}
+DEFAULT_SIZE = {"chibi": 160, "chibi_live": 200, "crosspet": 170, "clawd": 128, "live2d": 300}
 SIZE_LIMITS = (80, 600)
 DEFAULTS = {"hops": True, "calm": False, "lines": True, "muted": False, "quiet_bubble": False,
             "interval": 3, "handoff_on": True, "handoff_ctx_k": 400, "handoff_idle_min": 40,
@@ -187,6 +190,8 @@ EDITORS = [("vscode", "VS Code"), ("vscode-insiders", "VS Code Insiders"), ("cur
 UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 CREDITS = {
     "chibi": ART_CREDIT,
+    "chibi_live": ART_CREDIT + ("\n\nLive version: the sticker \"stare\" cut into layers, hidden parts painted in, and "
+                                "animated by this project. The changed art keeps the same license."),
     "crosspet": ("CrossPet Claude: art and lines from CrossPet (github.com/lokicorvus/crosspet, "
                  "characters/claude/), by lokicorvus and CrossPet contributors.\n"
                  "Design: the community Claude娘 design. CC BY-NC-SA 4.0, non-commercial use only.\n"
@@ -431,7 +436,7 @@ class App:
     def layout(self):
         """Window size, page URL path and her head position for the current character."""
         self.size = self.size_of(self.character)
-        if self.character in ("chibi", "crosspet", "clawd"):
+        if self.character in ("chibi", "chibi_live", "crosspet", "clawd"):
             ratio = 1.15 if self.character == "crosspet" else 1.0
             self.W = max(220, int(self.size * ratio) + 40)
             self.H = BUBBLE_H + self.size + 24
@@ -821,7 +826,7 @@ def diagnose(args):
         print("OK   pywebview %s" % getattr(webview, "__version__", "?"))
     except Exception as e:
         print("FAIL pywebview not importable (%s) -> pip install pywebview" % e)
-    for folder, ext in (("chibi", ".png"), ("crosspet", ".webp")):
+    for folder, ext in (("chibi", ".webp"), ("chibi_live", ".webp"), ("crosspet", ".webp")):
         d = os.path.join(HERE, folder)
         n = len([f for f in os.listdir(d) if f.endswith(ext)]) if os.path.isdir(d) else 0
         print("%s %s pictures: %d" % ("OK  " if n else "MISSING", folder, n))
@@ -867,7 +872,7 @@ def main():
     ap = argparse.ArgumentParser(description="Claude 大小姐 desktop mascot")
     add_common_args(ap, HERE)
     ap.add_argument("--character", choices=list(DEFAULT_SIZE), default=None,
-                    help="chibi (default), crosspet, clawd or live2d; remembered, also in Settings")
+                    help="chibi (default), chibi_live, crosspet, clawd or live2d; remembered, also in Settings")
     ap.add_argument("--size", type=int, default=None,
                     help="sticker height, or Live2D window width (remembered per character)")
     ap.add_argument("--no-hops", action="store_true", help="no hopping on alerts (remembered)")

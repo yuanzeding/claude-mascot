@@ -1,0 +1,9 @@
+Layers of the live chibi (*.webp, rig.json), made from one sticker, chibi/chibi_stare.png, by build_layers.py.
+Changes to the art: cut into layers (hair, face, eyes, dress, flower, ribbon), the white border removed (it is
+drawn anew on screen), the parts hidden behind other layers painted in, resized to 3/4, saved as WebP.
+
+素材：Claude大小姐的日记本（github.com/opsCar/claude-daxiaojie-assets）· 角色设定：ZipZipPipe（胖次狐）· 设定图：lmy414/ai-chan-sheets · CC BY-NC-SA 4.0
+
+Art: "Claude大小姐的日记本" (github.com/opsCar/claude-daxiaojie-assets); character design ZipZipPipe (胖次狐); reference sheets lmy414/ai-chan-sheets.
+License: CC BY-NC-SA 4.0 (see LICENSE), for the original and for these changed layers. Non-commercial use only; adaptations must keep the same license.
+Fan work, not affiliated with Anthropic.

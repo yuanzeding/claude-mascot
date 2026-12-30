@@ -164,6 +164,7 @@ committed.
 | | |
 |---|---|
 | **chibi** (default) | Q版 Claude大小姐 stickers, animated: breathing, sway, a lean toward the mouse, bobbing while Claude works, hops on alerts, crossfades |
+| **chibi_live** (prototype) | the same Q版 Claude大小姐 as a live puppet, cut from one sticker: she blinks, looks at the mouse and turns her head a little, breathes, and her hair, ribbon and skirt sway. Shown when idle, thinking, working in general, asleep or offline; the other states show the chibi stickers. Needs WebGL (else the plain sticker) |
 | **crosspet** | CrossPet's chibi Claude: a pose for every activity, blinking, time-of-day greetings, festival outfits, and short lines in her bubble |
 | **clawd** | Clawd, the pixel crab, from [ClawdMoji](https://github.com/afspies/ClawdMoji)'s animated emoji, drawn pixel-sharp. The character belongs to Anthropic, so the pictures are downloaded on first use into `desktop/clawd/` (git-ignored), not part of this repository |
 | **live2d** | a rigged model with blinking, gaze following, lip sync and expressions. Downloaded on first use from its [original release](https://github.com/Isha70852/zeroToHeroHandBook/releases/tag/claude-ojousama-v2) into `desktop/live2d/` (git-ignored), not part of this repository |
@@ -187,7 +188,7 @@ during a long activity, every ~40 s when idle, with no repeats among the last fe
 chibi idle set also follows the seasons (snowman in winter, petals in spring, a fan in
 summer, leaves in autumn).
 
-Options: `--character chibi|crosspet|clawd|live2d`, `--size N`, `--interval S`, `--no-hops`,
+Options: `--character chibi|chibi_live|crosspet|clawd|live2d`, `--size N`, `--interval S`, `--no-hops`,
 `--calm`, `--no-sound`, `--reset-pos`, `--diagnose`. All are remembered.
 
 ### Watched detached jobs
@@ -218,10 +219,12 @@ the log.
   Character design: ZipZipPipe（胖次狐）; reference sheets:
   [lmy414/ai-chan-sheets](https://github.com/lmy414/ai-chan-sheets).
   **CC BY-NC-SA 4.0**.
+- **Live chibi** (`desktop/chibi_live/`): one sticker of the same collection, cut into layers
+  with the hidden parts painted in (`build_layers.py`). Same credits, **CC BY-NC-SA 4.0**.
 - **CrossPet Claude** (`desktop/crosspet/`): art and lines from
   [CrossPet](https://github.com/lokicorvus/crosspet) `characters/claude/`, by lokicorvus
   and CrossPet contributors, after the community Claude娘 design. **CC BY-NC-SA 4.0**.
-- Both art sets are for non-commercial use only, and adaptations must keep the same
+- These art sets are for non-commercial use only, and adaptations must keep the same
   license; see each folder's `ATTRIBUTION.txt` and `LICENSE`. The MIT license does not
   apply to the art.
 - **Clawd**: not included. The pictures come from
