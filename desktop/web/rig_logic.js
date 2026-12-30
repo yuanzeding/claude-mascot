@@ -26,6 +26,51 @@ export class Spring {
   }
 }
 
+// Keeps the body's motion {y, rot, sx, sy} continuous when its kind changes (say, in the middle of a
+// hop): the jump becomes an offset that fades away.
+export class Carry {
+  constructor(fadeS = 0.12) { this.fadeS = fadeS; this.off = { y: 0, rot: 0, sx: 0, sy: 0 }; this.kind = null; this.last = null; }
+  step(dt, kind, m) {
+    if (this.last && kind !== this.kind) for (const k in this.off) this.off[k] = this.last[k] - m[k];
+    this.kind = kind;
+    const f = Math.exp(-dt / this.fadeS), out = {};
+    for (const k in this.off) { out[k] = m[k] + this.off[k]; this.off[k] *= f; }
+    return (this.last = out);
+  }
+}
+
+// Moving between the neutral pose (the rig) and a sticker's pose through its clip of in-between
+// frames. The place on the clip is one number p: 0 = neutral, 1..FRAMES = the frames, END = the
+// sticker. It only ever moves along the clip, so a change of mind turns her around where she is,
+// and from one pose to another she passes through neutral. rest (0..1): the rig brought to its
+// still pose, as frame 1 begins there.
+export const FRAMES = 4, END = FRAMES + 1;
+export class Transit {
+  constructor({ stepS = 0.095, settleS = 0.14, wakeS = 0.6 } = {}) {
+    Object.assign(this, { stepS, settleS, wakeS, clip: null, p: 0, rest: 0 });
+  }
+  jump(clip) { this.clip = clip; this.p = clip ? END : 0; this.rest = clip ? 1 : 0; }
+  // target: the clip to be at the end of, or null for neutral
+  step(dt, target) {
+    if (this.clip && this.clip !== target) {
+      this.p -= dt / this.stepS;
+      if (this.p <= 0) { this.p = 0; this.clip = null; }
+    } else if (this.clip) this.p = Math.min(END, this.p + dt / this.stepS);
+    else if (target) {
+      this.rest = Math.min(1, this.rest + dt / this.settleS);
+      if (this.rest === 1) this.clip = target;
+    } else this.rest = Math.max(0, this.rest - dt / this.wakeS);
+    return this;
+  }
+  // on the way to `target` (or back), settling included
+  moving(target) { return this.clip !== target || (this.clip !== null && this.p < END); }
+  // the two pictures on screen and the share of the later one: each is held, then dissolves into the next
+  get blend() {
+    const i = Math.min(END - 1, Math.floor(this.p)), f = clamp((this.p - i - 0.6) / 0.4, 0, 1);
+    return { from: i, to: i + 1, mix: f * f * (3 - 2 * f) };
+  }
+}
+
 export class RigMotion {
   constructor(rand = Math.random) {
     this.rand = rand; this.t = 0;
@@ -37,10 +82,11 @@ export class RigMotion {
 
   // look: [x, y] in -1..1, or null when the cursor has not moved lately (she glances around)
   // mode: "calm" | "working" | "sleepy" | "alert"; lean in degrees and hop in px: the body's own
-  // movement; still: the "calm motion" setting
-  step(dt, { look = null, mode = "calm", lean = 0, hop = 0, still = false } = {}) {
+  // movement; still: the "calm motion" setting; rest: see Transit
+  step(dt, { look = null, mode = "calm", lean = 0, hop = 0, still = false, rest = 0 } = {}) {
     dt = clamp(dt, 0, 0.1); this.t += dt;
-    const t = this.t, sleepy = mode === "sleepy", amp = still ? 0.35 : 1;
+    const t = this.t, sleepy = mode === "sleepy", on = 1 - rest * rest * (3 - 2 * rest);
+    const amp = (still ? 0.35 : 1) * on;
     if (t >= this.nextGlance) {
       this.glance = this.rand() < 0.45 ? [0, 0] : [1.2 * this.rand() - 0.6, 0.7 * this.rand() - 0.3];
       this.nextGlance = t + 2.5 + 4 * this.rand();
@@ -61,8 +107,8 @@ export class RigMotion {
     return {
       t: still ? 0 : t, amp,
       yaw: this.yaw * amp, pitch: this.pitch * amp, roll,
-      gazeX: this.gx, gazeY: this.gy,
-      blink: Math.max(this.lid, blinkAt(t - this.blinkStart)),
+      gazeX: this.gx * on, gazeY: this.gy * on,
+      blink: Math.max(this.lid * on, blinkAt(t - this.blinkStart) * on, 0.18 * (1 - on)),   // as in frame 1
       breath: 0.5 - 0.5 * Math.cos((2 * Math.PI * t) / (sleepy ? 4.6 : 3.4)),
       sway: clamp(this.hair.step(carried, dt), -26, 26) * amp,
       lift: clamp(this.lift.step(-hop, dt), -14, 14) * amp,

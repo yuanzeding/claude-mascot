@@ -7,7 +7,7 @@ import { SETS, lineKey } from "./sprite_sets.js";
 import { spriteKey, poolFor, choose, maySwitch, motionKind, motion, leanFromOffset, rotateMs, ALERTS }
   from "./sprite_logic.js";
 import { Rig, PAD } from "./rig.js";
-import { RigMotion, lookFromOffset } from "./rig_logic.js";
+import { RigMotion, Transit, Carry, lookFromOffset } from "./rig_logic.js";
 
 const $ = (id) => document.getElementById(id);
 const api = () => (window.pywebview && window.pywebview.api) || null;
@@ -29,6 +29,9 @@ let front = $("imgA"), back = $("imgB");
 // the live rig ("@live" in a set's pools): drawn on a canvas in place of a sticker
 const LIVE = "@live";
 let rig = null, rigMotion = null, look = [0, 0], lastFrame = 0;
+// stickers she moves into through in-between frames (set.live.clips), drawn on a second canvas
+const clips = {}, transit = new Transit(), carry = new Carry();
+let target = null, sticker = null, clipDrawn = "", arrived = -1e9;   // sticker: a plain one, up or waiting for her to be neutral
 let lines = {};
 
 // preload every sticker (and blink frames) so crossfades never wait for the disk
@@ -44,11 +47,42 @@ if (set.live) {
     const [w, h] = r.man.size, k = Math.min(Math.round(size * set.widthRatio) / w, size / h);   // like object-fit: contain
     const cw = r.size[0] * k, ch = r.size[1] * k;
     Object.assign($("live").style, { width: cw + "px", height: ch + "px", left: `calc(50% - ${cw / 2}px)`, bottom: -PAD * k + "px" });
-    r.css = [cw, ch]; rigMotion = new RigMotion(); rig = r;
-    if (curName === LIVE) { curName = null; show(LIVE); }
+    r.css = [cw, ch]; r.k = k; rigMotion = new RigMotion();
+    return Promise.all((set.live.clips || []).map((n) => loadClip(n, k, w, h).catch((e) => console.warn("clip", n, e)))).then(() => {
+      rig = r;
+      if (curName === LIVE || clips[curName]) { const n = curName; curName = null; show(n); }
+    });
   }).catch((e) => console.warn("live rig not available, showing stickers:", e));
 }
 if (set.linesUrl) fetch(set.linesUrl).then((r) => r.json()).then((j) => { lines = j.lines || {}; }).catch(() => {});
+
+async function loadClip(name, k, w, h) {
+  const base = `${set.live.base}clips/${name}/`, r = await fetch(base + "clip.json");
+  if (!r.ok) throw new Error("clip.json " + r.status);
+  const { box, frames } = await r.json();
+  const img = await Promise.all([...Array(frames).keys()].map((i) => i + 1).concat("end").map(async (n) => {
+    const i = new Image(); i.src = `${base}${n}.webp`; await i.decode(); return i;
+  }));
+  // the box is in pixels of the neutral sticker, which stands centred at the bottom of the body
+  clips[name] = { img, css: { left: `calc(50% + ${(box[0] - w / 2) * k}px)`, bottom: `${(h - box[1] - box[3]) * k}px`,
+    width: box[2] * k + "px", height: box[3] * k + "px" }, w: box[2] * k, h: box[3] * k };
+}
+
+// the pictures of the clip for this moment (the rig is picture 0, on its own canvas)
+function drawClip() {
+  const c = $("clip"), clip = clips[transit.clip], { from, to, mix } = transit.blend;
+  const id = clip ? `${transit.clip} ${from} ${mix.toFixed(3)} ${devicePixelRatio}` : "";
+  if (id === clipDrawn) return;                        // holding a pose costs nothing
+  clipDrawn = id;
+  const g = c.getContext("2d");
+  if (!clip) { g.clearRect(0, 0, c.width, c.height); return; }
+  const W = Math.round(clip.w * devicePixelRatio), H = Math.round(clip.h * devicePixelRatio);
+  if (c.dataset.clip !== transit.clip || c.width !== W) { c.width = W; c.height = H; Object.assign(c.style, clip.css); c.dataset.clip = transit.clip; }
+  g.clearRect(0, 0, W, H); g.imageSmoothingQuality = "high";
+  g.globalCompositeOperation = "lighter";              // two shares that add up: no dip in between
+  if (from > 0) { g.globalAlpha = 1 - mix; g.drawImage(clip.img[from - 1], 0, 0, W, H); }
+  if (mix > 0) { g.globalAlpha = mix; g.drawImage(clip.img[to - 1], 0, 0, W, H); }
+}
 
 function lineFor(pose) {
   const l = lines[lineKey(pose)];
@@ -68,13 +102,21 @@ function show(name) {
   if (name === curName) return;
   curName = name; changedAt = performance.now();
   recent.push(name); if (recent.length > 8) recent.shift();
-  if (name === LIVE && rig) {
-    $("live").style.opacity = 1; front.style.opacity = back.style.opacity = 0;
+  if (rig && (name === LIVE || clips[name])) {
+    target = name === LIVE ? null : name;
+    if ($("actor").style.opacity !== "1") transit.jump(target);     // from a plain sticker: a crossfade
+    sticker = null;
+    $("actor").style.opacity = 1; front.style.opacity = back.style.opacity = 0;
     back.onload = null;                              // a sticker still loading must not come up over her
     return;
   }
-  $("live").style.opacity = 0;
-  const b = back;
+  sticker = name; target = null;
+  if (!rig || !transit.clip) showSticker();          // else when she is back to neutral
+}
+
+function showSticker() {
+  const name = sticker, b = back;
+  $("actor").style.opacity = 0; changedAt = performance.now();
   b.onload = () => { b.style.opacity = 1; front.style.opacity = 0; back = front; front = b; };
   b.src = set.src(name === LIVE ? set.live.still : name);
 }
@@ -220,16 +262,29 @@ function frame(now) {
   let kind = motionKind(key), age = (now - alertSince) / 1000;
   if (kind === "alert" && !opt.hops) kind = "calm";      // hops switched off
   if (react && react.hopFrom !== null && now - react.hopFrom < 800) { kind = "alert"; age = (now - react.hopFrom) / 1000; }
+  if (rig) {                                             // hops wait until she has arrived in the pose
+    const was = transit.clip;
+    transit.step((now - lastFrame) / 1000, target);
+    if (was && !transit.clip && sticker) showSticker();
+    if (transit.moving(target)) arrived = now;
+    if (kind === "alert") {
+      const since = (now - arrived) / 1000;
+      if (since < 0.05) kind = "calm"; else age = Math.min(age, since);
+    }
+  }
   lean += (leanTarget - lean) * 0.06;
-  const m = motion(kind, (now - t0) / 1000, age, kind === "sleepy" ? lean * 0.3 : lean, opt.calm);
-  const f = (now - changedAt) / 300, pop = !opt.calm && f < 1 ? 1 + 0.06 * Math.sin(Math.PI * f) : 1;
+  let m = motion(kind, (now - t0) / 1000, age, kind === "sleepy" ? lean * 0.3 : lean, opt.calm);
+  if (rig) m = carry.step((now - lastFrame) / 1000, kind, m);
+  const f = (now - changedAt) / 300, pop = !opt.calm && f < 1 && (!rig || sticker) ? 1 + 0.06 * Math.sin(Math.PI * f) : 1;
   $("body").style.transform =
     `translateY(${m.y.toFixed(2)}px) rotate(${m.rot.toFixed(2)}deg) scale(${(m.sx * pop).toFixed(4)}, ${(m.sy * pop).toFixed(4)})`;
-  if (rig && (curName === LIVE || now - changedAt < 400)) {     // also while she fades out
+  if (rig && (!sticker || transit.clip || now - changedAt < 400)) {     // also while she fades out
     rig.resize(...rig.css, window.devicePixelRatio || 1);
-    rig.draw(rigMotion.step((now - lastFrame) / 1000, {
+    const pose = rigMotion.step((now - lastFrame) / 1000, {
       look: now - lookMoved < 6000 ? look : null,                  // a resting mouse: she looks around
-      mode: kind, lean: m.rot, hop: m.y * rig.man.size[1] / size * 0.6, still: opt.calm }));
+      mode: kind, lean: m.rot, hop: m.y * rig.man.size[1] / size * 0.6, still: opt.calm, rest: transit.rest });
+    if (transit.clip && transit.p >= 1) rig.clear(); else rig.draw(pose);
+    drawClip();
   }
   lastFrame = now;
   const lift = Math.min(1, -m.y / 30);

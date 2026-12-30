@@ -164,7 +164,7 @@ committed.
 | | |
 |---|---|
 | **chibi** (default) | Q版 Claude大小姐 stickers, animated: breathing, sway, a lean toward the mouse, bobbing while Claude works, hops on alerts, crossfades |
-| **chibi_live** (prototype) | the same Q版 Claude大小姐 as a live puppet, cut from one sticker: she blinks, looks at the mouse and turns her head a little, breathes, and her hair, ribbon and skirt sway. Shown when idle, thinking, working in general, asleep or offline; the other states show the chibi stickers. Needs WebGL (else the plain sticker) |
+| **chibi_live** (prototype) | the same Q版 Claude大小姐 as a live puppet, cut from one sticker: she blinks, looks at the mouse and turns her head a little, breathes, and her hair, ribbon and skirt sway. Shown when idle, thinking, working in general, asleep or offline; the other states show the chibi stickers. For stickers with in-between frames (`desktop/chibi_live/clips/`, so far the wave) she moves into the pose and back instead of crossfading. Needs WebGL (else the plain sticker) |
 | **crosspet** | CrossPet's chibi Claude: a pose for every activity, blinking, time-of-day greetings, festival outfits, and short lines in her bubble |
 | **clawd** | Clawd, the pixel crab, from [ClawdMoji](https://github.com/afspies/ClawdMoji)'s animated emoji, drawn pixel-sharp. The character belongs to Anthropic, so the pictures are downloaded on first use into `desktop/clawd/` (git-ignored), not part of this repository |
 | **live2d** | a rigged model with blinking, gaze following, lip sync and expressions. Downloaded on first use from its [original release](https://github.com/Isha70852/zeroToHeroHandBook/releases/tag/claude-ojousama-v2) into `desktop/live2d/` (git-ignored), not part of this repository |

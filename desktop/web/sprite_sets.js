@@ -145,13 +145,16 @@ export function lineKey(pose) {
 
 // The live chibi: one sticker cut into layers and moved like a puppet (rig.js). She is on screen
 // whenever nothing special happens, thinking and working included; the other states keep the stickers.
+// live.clips: stickers with in-between frames (chibi_live/clips/, build_clip.py); she moves into those
+// poses and back instead of crossfading.
 SETS.chibi_live = {
   ...SETS.chibi,
   label: "Q版 Claude大小姐, live",
-  live: { base: "../chibi_live/", still: "stare" },
+  live: { base: "../chibi_live/", still: "stare", clips: ["wave_hi"] },
   pools: {
     ...SETS.chibi.pools,
     idle: ["@live"], night: ["@live"], offline: ["@live"], thinking: ["@live"], working: ["@live"],
+    needs_input: ["wave_hi"], poke: ["wave_hi"],       // pilot: the poses that have a clip
   },
   seasonal: undefined,
 };

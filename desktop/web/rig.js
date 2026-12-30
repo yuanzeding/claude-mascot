@@ -181,6 +181,11 @@ export class Rig {
     gl.drawElements(gl.TRIANGLES, m.n, gl.UNSIGNED_SHORT, 0);
   }
 
+  clear() {
+    const gl = this.gl;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+  }
+
   // m: the numbers from RigMotion.step()
   draw(m) {
     if (this.lost || !this.w) return;
