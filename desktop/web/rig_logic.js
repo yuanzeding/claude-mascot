@@ -47,14 +47,14 @@ export class Carry {
 export class Transit {
   // clips: { name: { frames: how many, pace: the share of time of each step (mean 1) } }; with more
   // frames each is shown for a shorter time
-  constructor(clips = {}, { settleS = 0.14, wakeS = 0.6 } = {}) {
+  constructor(clips = {}, { settleS = 0.11, wakeS = 0.6 } = {}) {
     Object.assign(this, { clips, settleS, wakeS, clip: null, p: 0, rest: 0 });
   }
   get end() { return ((this.clips[this.clip] || {}).frames || 4) + 1; }
   // seconds per step at the place p (going back: the step below it)
   stepS(back) {
     const { pace } = this.clips[this.clip] || {}, i = clamp(back ? Math.ceil(this.p) - 1 : Math.floor(this.p), 0, this.end - 1);
-    return (0.3 + 0.035 * this.end) / this.end * ((pace && pace[i]) || 1);
+    return (0.24 + 0.028 * this.end) / this.end * ((pace && pace[i]) || 1);
   }
   jump(clip) { this.clip = clip; this.p = clip ? this.end : 0; this.rest = clip ? 1 : 0; }
   // target: the clip to be at the end of, or null for neutral
