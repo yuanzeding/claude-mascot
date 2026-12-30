@@ -505,7 +505,7 @@ class App:
         strained = b.strained()
         return {"mood": mood, "alert": alert, "lines": list(b.bubble_lines(mood)), "ctx": b.ctx_frac(),
                 "pending": len(b.pending), "night": h >= 23 or h < 6, "activity": b.activity(),
-                "strained": strained, "ctxHigh": strained, "quota": b.quota()}
+                "jobs": b.jobs_running(), "strained": strained, "ctxHigh": strained, "quota": b.quota()}
 
     def js(self, code):
         if not self.running:

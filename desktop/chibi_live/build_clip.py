@@ -8,7 +8,8 @@ canvas: scale, x, y) and <pose>/sheet.png|jpg|jpeg|webp, a 2 x 2 grid on flat gr
 right, top to bottom. More in-between frames may come from sheet_2.*, sheet_3.* ...; then
 <pose>/order.txt lists the frames to play as sheet.cell, e.g. "1.1 2.1 1.2 1.3 1.4" (sheet 1 holds
 the four main ones, in this order); "3.1=" says that this frame is already in the kit's place and
-size, as frames made from corrected ones are, and is not measured again. Output: clips/<pose>/1..n.webp, end.webp (the sticker itself, with its effects)
+size, as frames made from corrected ones are, and is not measured again;
+"1.2+60" moves the frame 60 canvas pixels to the right after that ("-60": left). Output: clips/<pose>/1..n.webp, end.webp (the sticker itself, with its effects)
 and clip.json (their common box in pixels of the neutral sticker, and the pace of the steps). Image models let her grow or
 shrink a little from frame to frame: her head is measured in frame 1 against the kit's
 1_neutral.png, in frame 4 against <pose>/2_<pose>.png and between the frames, and each frame is
@@ -16,6 +17,7 @@ scaled (about the ground line) and shifted to undo that; then her height is even
 """
 import json
 import os
+import re
 import sys
 from concurrent.futures import ThreadPoolExecutor
 
@@ -181,12 +183,16 @@ def main():
     order_file = os.path.join(kit, pose, "order.txt")
     if os.path.exists(order_file):
         words = open(order_file).read().split()
-        aligned = {k for k, w in enumerate(words) if w.endswith("=")}
-        order = [(int(a), int(b) - 1) for a, b in (w.rstrip("=").split(".") for w in words)]
+        parsed = [re.fullmatch(r"(\d+)\.(\d)(=?)([+-]\d+)?", w) for w in words]
+        if None in parsed:
+            sys.exit("order.txt: cannot read " + words[parsed.index(None)])
+        aligned = {k for k, m in enumerate(parsed) if m[3]}
+        order = [(int(m[1]), int(m[2]) - 1) for m in parsed]
         if [c for s, c in order if s == 1] != [0, 1, 2, 3]:
             sys.exit("order.txt must hold 1.1 1.2 1.3 1.4 in this order")
         sheets = {s: cells if s == 1 else cut(find_sheet(os.path.join(kit, pose), "sheet_%d" % s)) for s in {s for s, _ in order}}
         fix = corrections_more(cells, fix, order, sheets, aligned)
+        fix = [(s, d + int(m[4] or 0)) for (s, d), m in zip(fix, parsed)]
         cells = [sheets[s][c] for s, c in order]
     def placed(i, s, d):              # out(x, y) = in(MID + (x - MID - d) / s, GROUND + (y - GROUND) / s)
         return cells[i].transform((CANVAS, CANVAS), Image.AFFINE,

@@ -315,6 +315,10 @@ class Book:
                 return None
         return None
 
+    def jobs_running(self):
+        """How many watched background jobs are running."""
+        return sum(j.get("state") == "running" for j in (self.snap or {}).get("jobs", []))
+
     def strained(self):
         return self.ctx_frac() >= 0.8 or self.quota_max() >= 90
 
@@ -384,7 +388,7 @@ class Book:
         else:
             l1 = "ctx %s · today %s" % (fmt(self.ctx()), today)
         nw = sum(s.get("status") == "working" for s in ss)
-        nj = sum(j.get("state") == "running" for j in self.snap.get("jobs", []))
+        nj = self.jobs_running()
         parts = []
         if nw:
             parts.append(ACT_LABEL.get(self.activity() or "working", "working"))

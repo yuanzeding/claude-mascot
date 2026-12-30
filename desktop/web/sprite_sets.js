@@ -1,5 +1,6 @@
 // Sticker characters: which picture each state shows. Keys used by sprite_logic.js:
-//   calm:      idle, night, offline, strained (context >= 80 % or a plan limit >= 90 %)
+//   calm:      idle, night, offline, strained (context >= 80 % or a plan limit >= 90 %),
+//              jobs (only watched background jobs run; without a pool of its own: running)
 //   working:   working, thinking, reading, writing, running, web, delegating, compacting, error, asking
 //   alerts:    finished, needs_input, job_done, job_failed, handoff
 //   reactions: ack (alert dismissed), poke (clicked), greetings, bye
@@ -144,21 +145,22 @@ export function lineKey(pose) {
 }
 
 // The live chibi: one sticker cut into layers and moved like a puppet (rig.js). She is on screen
-// whenever nothing special happens, thinking and working included. live.clips: stickers with
+// whenever nothing special happens. live.clips: stickers with
 // in-between frames (chibi_live/clips/, build_clip.py); she moves into those poses and back instead
 // of crossfading, so the common states use them. The rest are plain stickers.
 SETS.chibi_live = {
   ...SETS.chibi,
   label: "Q版 Claude大小姐, live",
   live: { base: "../chibi_live/", still: "stare", fit: [80, 5, 1235, 1193],
-    clips: ["wave_hi", "typing", "magnifier", "bug_squash", "facepalm", "question", "cheer", "happy", "megaphone", "binoculars"] },
+    clips: ["wave_hi", "typing", "magnifier", "bug_squash", "facepalm", "question", "cheer", "happy", "megaphone", "binoculars",
+      "thinking_cloud", "side_eye", "idea", "ganbare", "thumb_press", "thumbsup", "clap", "pointing_viewer", "waiting_clock"] },
   pools: {
     ...SETS.chibi.pools,
-    idle: ["@live"], night: ["@live"], offline: ["@live"], thinking: ["@live"], working: ["@live"],
-    reading: ["magnifier"], writing: ["typing"], running: ["bug_squash"], web: ["binoculars"],
+    idle: ["@live"], night: ["@live"], offline: ["@live"], thinking: ["@live", "thinking_cloud", "side_eye", "idea"], working: ["@live", "thinking_cloud", "ganbare"],
+    reading: ["magnifier"], writing: ["typing"], running: ["bug_squash", "ganbare", "thumb_press", "typing"], web: ["binoculars"],
     delegating: ["megaphone"], error: ["facepalm"], asking: ["question"],
-    finished: ["cheer", "happy"], needs_input: ["wave_hi", "megaphone", "question"],
-    job_done: ["happy"], job_failed: ["facepalm"], ack: ["happy"], poke: ["happy", "wave_hi", "cheer"],
+    finished: ["cheer", "happy", "thumbsup", "clap"], needs_input: ["wave_hi", "megaphone", "question", "pointing_viewer", "waiting_clock"],
+    job_done: ["happy", "thumbsup", "clap"], job_failed: ["facepalm"], ack: ["happy"], poke: ["happy", "wave_hi", "cheer"],
   },
   seasonal: undefined,
 };

@@ -7,7 +7,7 @@ export const ALERTS = new Set(["finished", "needs_input", "job_done", "job_faile
 // Pictures change within a state too: a long activity every ~18 s, a calm state every
 // ~40 s; an alert keeps its picture until answered. A picture shown in the last
 // RECENT changes is not picked again while the pool has others.
-export const CALM = new Set(["idle", "night", "strained", "offline"]);
+export const CALM = new Set(["idle", "night", "strained", "offline", "jobs"]);   // jobs: Claude rests, a watched job runs
 export const RECENT = 4;
 export function rotateMs(key) {
   if (ACTIVITIES.has(key)) return 18000;
@@ -16,13 +16,14 @@ export function rotateMs(key) {
 }
 export const MIN_SHOW_MS = 2500;   // a working sticker stays at least this long (tools change fast)
 
-// The pool key for a state from Python: {mood, alert, activity, strained, night}.
+// The pool key for a state from Python: {mood, alert, activity, strained, night, jobs}.
 export function spriteKey(s, pools) {
   if (!s) return "offline";
   if (s.alert) return pools[s.alert.kind] ? s.alert.kind : "finished";
   if (s.mood === "offline") return "offline";
   // while Claude works, show what it does; the tired look only replaces the idle ones
   if (s.mood === "working") return s.activity && pools[s.activity] ? s.activity : "working";
+  if (s.jobs && (pools.jobs || pools.running)) return "jobs";
   if (s.strained && pools.strained) return "strained";
   if (s.night && pools.night) return "night";
   return "idle";
@@ -30,7 +31,7 @@ export function spriteKey(s, pools) {
 
 // The pool for a key on a date (festival outfits and seasonal pictures join the idle pool).
 export function poolFor(set, key, date = new Date()) {
-  let pool = set.pools[key] || set.pools.idle;
+  let pool = set.pools[key] || (key === "jobs" && set.pools.running) || set.pools.idle;
   if (key === "idle" && set.seasonal) pool = [...pool, ...set.seasonal(date)];
   if (key === "idle" && set.festival) {
     const f = set.festival(date);

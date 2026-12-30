@@ -164,7 +164,7 @@ committed.
 | | |
 |---|---|
 | **chibi** (default) | Q版 Claude大小姐 stickers, animated: breathing, sway, a lean toward the mouse, bobbing while Claude works, hops on alerts, crossfades |
-| **chibi_live** (prototype) | the same Q版 Claude大小姐 as a live puppet, cut from one sticker: she blinks, looks at the mouse and turns her head a little, breathes, and her hair, ribbon and skirt sway. Shown when idle, thinking, working in general, asleep or offline. For ten stickers with in-between frames (`desktop/chibi_live/clips/`) she moves into the pose and back instead of crossfading; they cover reading, writing, running, the web, subagents, errors, questions, finished turns and clicks. Needs WebGL (else the plain sticker) |
+| **chibi_live** (prototype) | the same Q版 Claude大小姐 as a live puppet, cut from one sticker: she blinks, looks at the mouse and turns her head a little, breathes, and her hair, ribbon and skirt sway. Shown when idle, asleep or offline, and now and then while thinking. For 19 stickers with in-between frames (`desktop/chibi_live/clips/`) she moves into the pose and back instead of crossfading; they cover thinking, reading, writing, running, the web, subagents, errors, questions, waiting for input, finished turns and jobs, and clicks. Needs WebGL (else the plain sticker) |
 | **crosspet** | CrossPet's chibi Claude: a pose for every activity, blinking, time-of-day greetings, festival outfits, and short lines in her bubble |
 | **clawd** | Clawd, the pixel crab, from [ClawdMoji](https://github.com/afspies/ClawdMoji)'s animated emoji, drawn pixel-sharp. The character belongs to Anthropic, so the pictures are downloaded on first use into `desktop/clawd/` (git-ignored), not part of this repository |
 | **live2d** | a rigged model with blinking, gaze following, lip sync and expressions. Downloaded on first use from its [original release](https://github.com/Isha70852/zeroToHeroHandBook/releases/tag/claude-ojousama-v2) into `desktop/live2d/` (git-ignored), not part of this repository |
@@ -195,7 +195,8 @@ Options: `--character chibi|chibi_live|crosspet|clawd|live2d`, `--size N`, `--in
 
 Hooks only see Claude Code itself. To follow a background job (`nohup`, `at`, …),
 register its log and completion marker on the Claude Code machine. It shows in the
-session list while it runs. When it ends, it becomes a quiet alert in the bubble and the
+session list while it runs, and while Claude itself rests she shows her "running" poses.
+When it ends, it becomes a quiet alert in the bubble and the
 alert window (no sound, no notification; turn on *Notifications for watched jobs* in
 Settings for those). Registered from inside a Claude Code session, the job remembers
 that session, so its alert has a **Go** button to it:
