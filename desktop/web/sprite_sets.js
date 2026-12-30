@@ -150,7 +150,7 @@ export function lineKey(pose) {
 SETS.chibi_live = {
   ...SETS.chibi,
   label: "Q版 Claude大小姐, live",
-  live: { base: "../chibi_live/", still: "stare", clips: ["wave_hi"] },
+  live: { base: "../chibi_live/", still: "stare", fit: [80, 5, 1235, 1193], clips: ["wave_hi"] },
   pools: {
     ...SETS.chibi.pools,
     idle: ["@live"], night: ["@live"], offline: ["@live"], thinking: ["@live"], working: ["@live"],
