@@ -1,12 +1,6 @@
-// What she does while she stays in a pose (no DOM, testable in node): types, swings at the bug, pushes
-// the button ... With redrawn pictures, switched like the frames of a sprite (chibi_live/build_loop.py).
-//
-// LOOPS[pose].at(t), t seconds after it began, gives { frame, patches, pieces, body }:
-//   frame: one of `frames`, or null for the pose's own picture (clips/<pose>/a_<name>.webp)
-//   patches: names laid over it, eyes or a finger (e_<name>.webp)
-//   pieces: { name: [dx, dy, turn, alpha] }, what moves on its own (l_<name>.webp), as a whole
-//   body: { turn, sx, sy }: all of her about `feet`; a slight give, never a bend
-// Lengths are pixels of end.webp, angles degrees clockwise. Every loop begins with the pose as it is.
+// What she does while she stays in a pose (no DOM, testable in node): types, swings at the bug, pushes the
+// button, taps her cheek ... LOOPS[pose].at(t), t seconds after it began; Rig.drawPuppet draws it. Whole
+// parts move, nothing is bent. Every loop begins with the pose as it is.
 
 const TAU = 2 * Math.PI;
 const smooth = (x) => { x = Math.max(0, Math.min(1, x)); return x * x * (3 - 2 * x); };
@@ -16,63 +10,65 @@ export function keys(t, k) {
   for (let i = 1; i < k.length; i++) if (t <= k[i][0]) return k[i - 1][1] + (k[i][1] - k[i - 1][1]) * smooth((t - k[i - 1][0]) / (k[i][0] - k[i - 1][0]));
   return k[k.length - 1][1];
 }
-// what is up at time t in [start time, name] steps
-export function step(t, k) { let v = null; for (const [at, n] of k) if (t >= at) v = n; return v; }
 const during = (t, ...spans) => spans.some(([a, b]) => t >= a && t < b);
 const BLINK = 0.13;
 
 export const LOOPS = {
-  // types in bursts of uneven strokes, stops to read and blinks
+  // All of these are puppets: whole layers that turn about joints (chibi_live/build_puppet.py, build_puppet_run.py).
+  // at(t) gives patches (of her eyes, they go with the head) and parts, in degrees and pixels of the sticker:
+  //   head, hand, foot, hair: degrees;  arm_l, arm_r: { turn, dx, dy };  body: { turn, sx, sy }, all of her about the feet
+  //   anything beside her: [dx, dy, scale, degrees, opacity];  rest: where a part is otherwise than that at rest;
+  //   either: parts that take turns
+  // types in bursts, both hands by turns, stops to read and blinks
   typing: {
-    feet: [330, 680], frames: ["left", "right"], patches: ["blink"],
+    puppet: true, patches: ["blink"],
     at(t) {
-      const c = t % 4.2, S = 0.11, from = during(c, [0.15, 0.15 + 13 * S]) ? 0.15 : during(c, [1.85, 1.85 + 12 * S]) ? 1.85 : -1, on = from > 0, i = Math.floor((c - from) / S);
-      const down = on && i % 7 === 6;                    // now and then both hands on the keys
-      return { frame: on && !down ? (i % 2 ? "right" : "left") : null, patches: during(c, [1.66, 1.66 + BLINK], [3.45, 3.45 + BLINK]) ? ["blink"] : [],
-        body: { turn: 0, sx: 1, sy: on ? 1 - 0.004 * (i % 2) : 1 } };
+      const c = t % 4.4, S = 0.13, burst = (a, n) => (c >= a && c < a + n * S ? (c - a) / S : -1), x = Math.max(burst(0.15, 11), burst(1.95, 9)), i = Math.floor(x), up = x < 0 ? 0 : Math.sin(Math.PI * (x - i));
+      const read = keys(c, [[3.15, 0], [3.5, 1], [3.95, 1], [4.3, 0]]), both = i % 5 === 4;
+      return { patches: during(c, [1.7, 1.7 + BLINK], [3.6, 3.6 + BLINK]) ? ["blink"] : [], parts: {
+        arm_l: { turn: i % 2 === 0 && !both ? 7 * up : 0, dx: 0, dy: 0 }, arm_r: { turn: i % 2 === 1 || both ? 5.5 * up : 0, dx: 0, dy: 0 },
+        head: -0.5 * up - 2.2 * read + 0.8 * Math.sin(TAU * t / 4.4), hair: -1 * read } };
     },
   },
 
-  // lifts the swatter, strikes; the bug slips away and comes back
+  // lifts the swatter, aims, strikes; the bug slips away and comes back
   bug_squash: {
-    feet: [400, 725], frames: ["rest", "up", "down"], still: "rest", pieces: ["bug", "trail", "hit", "swing"],
+    puppet: true, patches: [],
     at(t) {
-      const c = t % 2.3, S = 0.95;                       // S: when the swatter comes down
-      const frame = step(c, [[0, "rest"], [0.35, "up"], [S - 0.05, "rest"], [S, "down"], [1.42, "rest"]]);
-      const away = keys(c, [[S - 0.12, 0], [S + 0.02, 1], [1.4, 1], [2.05, 0]]), hover = 5 * Math.sin(TAU * t / 1.15) * (1 - away);
-      const hop = keys(c, [[1.4, 0], [1.72, 1], [2.05, 0]]), back = keys(c, [[1.4, 0], [1.5, 1], [1.9, 1], [2.05, 0]]);
-      const x = 132 * away, y = 46 * away + hover - 34 * hop, down = c >= S && c < S + 0.24, give = keys(c, [[S, 0], [S + 0.03, 1], [S + 0.3, 0]]);
-      const aim = during(c, [0.45, S - 0.05]) ? 0.5 * Math.sin(TAU * 8 * c) : 0;
-      return { frame, patches: [],
-        pieces: { bug: [x, y, 12 * away * keys(c, [[1.3, 1], [1.45, 0]]), 1], trail: [x, y, 0, c < 0.1 ? 1 - c / 0.1 : back],
-          hit: [-8, 178, -76, down ? 1 : c < 0.1 ? 0 : 0], swing: [0, 0, 0, down ? 1 : 0] },
-        body: { turn: -2 * give + aim + keys(c, [[0.35, 0], [0.42, 1.2], [S - 0.05, 1.5], [S, 0]]), sx: 1 + 0.012 * give, sy: 1 - 0.02 * give } };
+      const c = t % 2.4, S = 1.0, arm = keys(c, [[0.1, 0], [0.5, 37], [0.9, 40], [S, -34], [S + 0.06, -29], [S + 0.12, -33], [1.5, -33], [2.05, 0]]);
+      const away = keys(c, [[S - 0.1, 0], [S + 0.03, 1], [1.45, 1], [2.15, 0]]), hover = 8 * Math.sin(TAU * t / 1.2) * (1 - away);
+      const hop = keys(c, [[1.45, 0], [1.8, 1], [2.15, 0]]), back = keys(c, [[1.45, 0], [1.55, 1], [2.0, 1], [2.15, 0]]), hit = keys(c, [[S - 0.02, 0], [S, 1], [S + 0.16, 1], [S + 0.3, 0]]);
+      const aim = during(c, [0.55, 0.9]) ? 1.3 * Math.sin(TAU * 6 * (c - 0.55)) * keys(c, [[0.55, 0], [0.65, 1], [0.8, 1], [0.9, 0]]) : 0, x = 225 * away, y = 78 * away + hover - 58 * hop, shown = Math.max(0, 1 - c / 0.12);
+      const give = keys(c, [[S - 0.02, 0], [S + 0.03, 1], [S + 0.35, 0]]);
+      return { patches: [], parts: {
+        arm_l: { turn: arm + aim, dx: 0, dy: 0 }, head: 0.06 * arm, hair: 0.045 * arm, body: { turn: 0.045 * arm - 1.2 * give, sx: 1 + 0.01 * give, sy: 1 - 0.016 * give },
+        bug: [x, y, 1, 12 * away * keys(c, [[1.35, 1], [1.5, 0]]), 1], trail: [x, y, 1, 0, Math.max(shown, back)], hit: [0, 0, 1, 0, Math.max(shown, hit)], swing: [0, 0, 1, 0, Math.max(shown, hit)] } };
     },
   },
 
   // "Come on, come on!": both fists, twice, then a breath
   ganbare: {
-    feet: [345, 695], frames: ["low", "high"],
+    puppet: true, patches: [],
     at(t) {
-      const c = t % 2.1, one = (a) => [[a, "high"], [a + 0.18, null], [a + 0.24, "low"], [a + 0.42, null]];
-      const p = keys(c, [[0.28, 0], [0.34, 1], [0.6, 0]]) + keys(c, [[0.83, 0], [0.89, 1], [1.15, 0]]) - 0.5 * (keys(c, [[0.05, 0], [0.12, 1], [0.24, 0]]) + keys(c, [[0.6, 0], [0.67, 1], [0.79, 0]]));
-      return { frame: step(c, [...one(0.05), ...one(0.6)]), patches: [], body: { turn: 0.5 * Math.sin(TAU * t / 4.2), sx: 1 + 0.012 * p, sy: 1 - 0.022 * p } };
+      const c = t % 2.2, one = (a) => keys(c, [[a, 0], [a + 0.15, -0.7], [a + 0.21, -0.7], [a + 0.31, 1], [a + 0.38, 0.82], [a + 0.55, 0]]), p = one(0.05) + one(0.62), d = Math.max(0, p);
+      return { patches: [], parts: {
+        arm_l: { turn: -5 * p, dx: -5 * d, dy: 34 * p }, arm_r: { turn: 5 * p, dx: 5 * d, dy: 34 * p }, head: 1.1 * Math.sin(TAU * t / 4.4) - 1.2 * p, hair: 0.5 * Math.sin(TAU * t / 4.4),
+        body: { turn: 0, sx: 1 + 0.01 * p, sy: 1 - 0.02 * p } } };
     },
   },
 
-  // pushes the button: three times quickly, then once for good
+  // pushes the button: three times quickly, then winds up for a big one
   thumb_press: {
-    feet: [440, 690], frames: ["up", "down"],
+    puppet: true, patches: [], rest: { pressed: [0, 0, 1, 0, 0] }, either: ["button", "pressed"],
     at(t) {
-      const c = t % 2.9, push = (a, up, hold) => [[a, "up"], [a + up, null], [a + up + 0.05, "down"], [a + up + 0.05 + hold, null]];
-      const hits = [0.28, 0.66, 1.04, 1.85], p = hits.reduce((s, a, i) => s + keys(c, [[a, 0], [a + 0.04, 1], [a + (i === 3 ? 0.6 : 0.2), 0]]), 0);
-      return { frame: step(c, [...push(0.1, 0.13, 0.12), ...push(0.48, 0.13, 0.12), ...push(0.86, 0.13, 0.12), ...push(1.4, 0.4, 0.55)]), patches: [],
-        body: { turn: -0.6 * p, sx: 1 + 0.008 * p, sy: 1 - 0.014 * p } };
+      const c = t % 3.2, hit = (a, lift, up, hold) => keys(c, [[a, 0], [a + up, -lift], [a + up + 0.03, -lift], [a + up + 0.1, 1], [a + up + 0.1 + hold, 0.9], [a + up + 0.28 + hold, 0]]);
+      const p = hit(0.1, 0.55, 0.13, 0.05) + hit(0.56, 0.55, 0.13, 0.05) + hit(1.02, 0.55, 0.13, 0.05) + hit(1.62, 1.15, 0.45, 0.35), down = p > 0.45 ? 1 : 0, d = Math.max(0, p);
+      return { patches: [], parts: {
+        arm_l: { turn: -7 * Math.min(0, p), dx: 0, dy: p < 0 ? 66 * p : 24 * p }, arm_r: { turn: 4 * p, dx: 0, dy: -12 * p }, head: -1.6 * p, hair: -0.8 * p, body: { turn: 0, sx: 1 + 0.006 * d, sy: 1 - 0.012 * d },
+        button: [0, 0, 1, 0, 1 - down], pressed: [0, 0, 1, 0, down], flash: [0, 0, 1 + 0.1 * d, 0, Math.max(0, Math.min(1, p < 0 ? 1 + 4 * p : 1))] } };
     },
   },
 
-  // The thinking poses are puppets: whole layers that turn about joints (chibi_live/build_puppet.py). at(t) gives
-  // parts: { head, hand, foot, hair (degrees), cloud: [dx, dy, scale], ... } and the patches of her eyes, which go with the head.
   // taps her cheek, looks elsewhere, blinks; her foot swings, the thought floats
   thinking_cloud: {
     puppet: true, patches: ["look", "blink"],
@@ -124,15 +120,16 @@ export class Play {
     return this;
   }
   get busy() { return this.on > 0; }
+  // at() of the pose, scaled by `on`
   state() {
-    const L = LOOPS[this.pose], m = L.at(this.t), k = smooth(this.on), to1 = (v) => 1 + (v - 1) * k, pieces = {};
-    if (L.puppet) {
-      const parts = {};
-      for (const n in m.parts) { const v = m.parts[n]; parts[n] = Array.isArray(v) ? [v[0] * k, v[1] * k, to1(v[2])] : v * k; }
-      return { parts, patches: this.stay ? m.patches : [], t: this.t, amp: k };
+    const L = LOOPS[this.pose], m = L.at(this.t), k = smooth(this.on), parts = {}, mix = (v, r) => r + (v - r) * k;
+    for (const n in m.parts) {
+      const v = m.parts[n], r = (L.rest && L.rest[n]) || [0, 0, 1, 0, 1];
+      if (Array.isArray(v)) parts[n] = v.map((x, i) => mix(x, r[i]));
+      else if (typeof v === "object") { parts[n] = {}; for (const q in v) parts[n][q] = mix(v[q], q[0] === "s" ? 1 : 0); }
+      else parts[n] = v * k;
     }
-    for (const n in m.pieces || {}) { const [x, y, r, a] = m.pieces[n]; pieces[n] = [x * k, y * k, r * k, to1(a)]; }
-    return { frame: (this.stay ? m.frame : null) || L.still || null, patches: this.stay ? m.patches : [], pieces,
-      body: { turn: m.body.turn * k, sx: to1(m.body.sx), sy: to1(m.body.sy) } };
+    for (const n of L.either || []) parts[n][4] = Math.round(parts[n][4]);          // one or the other, never half of both
+    return { parts, patches: this.stay ? m.patches : [], t: this.t, amp: k };
   }
 }

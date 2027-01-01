@@ -9,6 +9,7 @@ import { spriteKey, poolFor, choose, maySwitch, motionKind, motion, leanFromOffs
 import { Rig } from "./rig.js";
 import { RigMotion, Transit, Carry, lookFromOffset } from "./rig_logic.js";
 import { LOOPS, Play } from "./loops.js";
+import { Neutral } from "./neutral.js";
 
 const $ = (id) => document.getElementById(id);
 const api = () => (window.pywebview && window.pywebview.api) || null;
@@ -29,6 +30,7 @@ let lean = 0, leanTarget = 0, lastLook = 0;
 let front = $("imgA"), back = $("imgB");
 // the live rig ("@live" in a set's pools): drawn on a canvas in place of a sticker
 const LIVE = "@live";
+let neutral = null;                       // her neutral stance as a model with physics; without it the rig draws it
 let rig = null, rigMotion = null, look = [0, 0], lastFrame = 0;
 const density = () => Math.max(2, window.devicePixelRatio || 1);   // canvas pixels per screen point
 // stickers she moves into through in-between frames (set.live.clips), (see rig.js)
@@ -47,12 +49,11 @@ if (set.live) all.add(set.live.still);
 for (const n of all) { const i = new Image(); i.src = set.src(n); }
 if (set.live) {
   Rig.load($("live"), set.live.base).then((r) => {
-    rigMotion = new RigMotion();
-    return Promise.all((set.live.clips || []).map((n) => loadClip(r, n).catch((e) => console.warn("clip", n, e)))).then(() => {
-      rig = r;
-      if (curName === LIVE || clips[curName]) { const n = curName; curName = null; show(n); }
-    });
+    rigMotion = new RigMotion(); rig = r;
+    if (curName === LIVE) { curName = null; show(LIVE); }
+    for (const n of set.live.clips || []) loadClip(r, n).catch((e) => console.warn("clip", n, e));     // until then the plain stickers
   }).catch((e) => console.warn("live rig not available, showing stickers:", e));
+  Neutral.load(set.live.base).then((n) => { neutral = n; }).catch((e) => console.warn("neutral model not available:", e));
 }
 if (set.linesUrl) fetch(set.linesUrl).then((r) => r.json()).then((j) => { lines = j.lines || {}; }).catch(() => {});
 
@@ -65,12 +66,11 @@ async function loadClip(r, name) {
   }));
   const loop = LOOPS[name]; let extra = null;
   if (loop) {                                             // the pictures of what she does there
-    const json = async (f) => (await fetch(base + f)).json(), L = loop.patches && loop.patches.length || !loop.puppet ? await json("loop.json") : {};
-    extra = { loop, img: {}, box: {} };
-    if (loop.puppet) { extra.puppet = await json("puppet.json"); for (const l of extra.puppet.layers) extra.box["p_" + l.name] = l.box; }
-    for (const n in L.patches) if (!loop.patches || loop.patches.includes(n)) extra.box["e_" + n] = L.patches[n];
-    for (const n in L.pieces) extra.box["l_" + n] = L.pieces[n];
-    await Promise.all((loop.frames || []).map((n) => "a_" + n).concat(Object.keys(extra.box)).map(async (n) => {
+    const json = async (f) => (await fetch(base + f)).json(), eyes = loop.patches.length ? (await json("loop.json")).patches : {};
+    extra = { img: {}, box: {}, puppet: await json("puppet.json") };
+    for (const l of extra.puppet.layers) extra.box["p_" + l.name] = l.box;
+    for (const n of loop.patches) extra.box["e_" + n] = eyes[n];
+    await Promise.all(Object.keys(extra.box).map(async (n) => {
       const i = extra.img[n] = new Image(); i.src = `${base}${n}.webp`; await i.decode();
     }));
   }
@@ -290,9 +290,11 @@ function frame(now) {
       look: now - lookMoved < 6000 ? look : null,                  // a resting mouse: she looks around
       mode: kind, lean: m.rot, hop: m.y * rig.man.size[1] / size * 0.6, still: opt.calm, rest: transit.rest });
     rig.setView(view(m));
-    if (!transit.clip || transit.p < 1) rig.draw(pose);
+    if (!transit.clip || transit.p < 1) {
+      if (neutral && !neutral.lost) rig.drawModel(neutral.draw((now - lastFrame) / 1000, pose, rig.k), neutral.box); else rig.draw(pose);
+    }
     if (target && target !== transit.clip && !transit.clip) rig.prepare(target, 2);     // while she settles
-    if (transit.clip && play.busy) (LOOPS[transit.clip].puppet ? rig.drawPuppet(transit.clip, play.state()) : rig.drawPose(transit.clip, play.state()));
+    if (transit.clip && play.busy) rig.drawPuppet(transit.clip, play.state());
     else if (transit.clip) rig.drawClip(transit.clip, transit.blend);
   }
   lastFrame = now;

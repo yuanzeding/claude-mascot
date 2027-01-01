@@ -5,6 +5,11 @@ drawn anew on screen), the parts hidden behind other layers painted in, resized 
 clips/<pose>/1..n.webp: in-between frames from the neutral pose to a sticker's pose, generated with an image
 model (Nano Banana) from the two stickers, then cut out, aligned and given the white border by build_clip.py;
 end.webp is the sticker itself.
+p_*.webp, e_*.webp (build_puppet.py, build_puppet_run.py, build_loop.py): the sticker taken apart into layers, and her
+eyes closed or looking elsewhere; what the layers hide of each other, and the eyes, were drawn with the same image model.
+
+p2l/neutral.p2lrt: the neutral sticker as a layered model with physics, hidden parts drawn with the same image model,
+rigged with PSD2Live (github.com/tsunehimatoi/psd2live). The player p2l/p2l.js and p2l_runtime.wasm are not art: MIT, p2l/LICENSE.txt.
 
 素材：Claude大小姐的日记本（github.com/opsCar/claude-daxiaojie-assets）· 角色设定：ZipZipPipe（胖次狐）· 设定图：lmy414/ai-chan-sheets · CC BY-NC-SA 4.0
 

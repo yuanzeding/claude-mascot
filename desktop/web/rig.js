@@ -91,15 +91,6 @@ vec4 S(sampler2D t) { return .25*(texture2D(t, vUv + .125*uD.xy + .375*uD.zw, -1
   + texture2D(t, vUv + .375*uD.xy - .125*uD.zw, -1.2) + texture2D(t, vUv - .375*uD.xy + .125*uD.zw, -1.2)); }
 void main() { gl_FragColor = uMa*S(uA) + uMb*S(uB); }`;
 
-// a picture of a pose, or a piece of one, moved as a whole (uX, uY: an affine map in sticker pixels)
-const END_SCALE = 0.6;      // pixels of end.webp per sticker pixel (OUT_SCALE in build_clip.py)
-const VERT_P = `
-attribute vec2 aPos; uniform vec4 uBox; uniform vec3 uVx, uVy, uX, uY; varying vec2 vUv;
-void main() {
-  vUv = aPos*.5 + .5; vec3 p = vec3(uBox.xy + vUv*uBox.zw, 1.), s = vec3(dot(uX, p), dot(uY, p), 1.);
-  gl_Position = vec4(dot(uVx, s), dot(uVy, s), 0., 1.);
-}`;
-
 // a layer of a puppet: turned as a whole, hair also sways towards its ends (uSway: px, from height, to height, phase)
 const VERT_L = `
 attribute vec2 aPos; uniform vec4 uBox, uSway; uniform vec3 uVx, uVy, uX, uY; varying vec2 vUv;
@@ -109,6 +100,9 @@ void main() {
   s.x += uSway.x*k*sin(uSway.w - p.y*.006); s.y += .25*uSway.x*k*sin(uSway.w*.8 - p.x*.004);
   gl_Position = vec4(dot(uVx, s), dot(uVy, s), 0., 1.);
 }`;
+const FRAG_L = `
+precision mediump float; varying vec2 vUv; uniform sampler2D uTex; uniform float uAlpha;
+void main() { gl_FragColor = uAlpha*texture2D(uTex, vUv, -.6); }`;
 
 const lerpAt = (xs, ys, x) => {
   if (x <= xs[0]) return ys[0];
@@ -170,7 +164,7 @@ export class Rig {
   setup() {
     const gl = this.gl, man = this.man, two = typeof WebGL2RenderingContext !== "undefined" && gl instanceof WebGL2RenderingContext;
     this.pLayer = program(gl, VERT, FRAG); this.pEyes = program(gl, VERT, FRAG_EYES); this.pOut = program(gl, VERT_Q, FRAG_OUT);
-    this.pClip = program(gl, VERT_C, FRAG_C); this.pPose = program(gl, VERT_P, FRAG_C); this.pPart = program(gl, VERT_L, FRAG);
+    this.pClip = program(gl, VERT_C, FRAG_C); this.pPart = program(gl, VERT_L, FRAG_L);
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
     this.tex = {}; this.two = two;
     for (const n in this.img) this.tex[n] = this.texture(this.img[n]);
@@ -309,38 +303,26 @@ export class Rig {
     this.drawMesh(this.quad); gl.disable(gl.BLEND);
   }
 
-  // She stays in the pose of a clip and does what `state` (Play.state() of loops.js) says.
-  drawPose(name, state) {
-    const gl = this.gl, c = this.clips[name];
-    if (this.lost || !this.w || !c) return;
-    this.prepare(name);
-    const L = c.extra.loop, E = END_SCALE, { p, u } = this.pPose;
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, this.w, this.h);
+  // The neutral stance from a picture that was drawn elsewhere (neutral.js), box in sticker pixels.
+  drawModel(picture, box) {
+    if (this.lost || !this.w) return;
+    const gl = this.gl, { p, u } = this.pPart;
+    this.modelTex = this.modelTex && gl.isTexture(this.modelTex) ? this.modelTex : gl.createTexture();
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.modelTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, picture);
+    for (const [k, v] of [["WRAP_S", "CLAMP_TO_EDGE"], ["WRAP_T", "CLAMP_TO_EDGE"], ["MIN_FILTER", "LINEAR"], ["MAG_FILTER", "LINEAR"]])
+      gl.texParameteri(gl.TEXTURE_2D, gl["TEXTURE_" + k], gl[v]);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.fb); gl.viewport(0, 0, this.fw, this.fh);
     gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    gl.useProgram(p); gl.uniform3f(u.uVx, ...this.vx); gl.uniform3f(u.uVy, ...this.vy); gl.uniform1f(u.uMb, 0);
-    const a0 = [this.vx[0], this.vx[1]], n = Math.hypot(...a0), px = 1 / this.k;
-    // picture i in its box, turned by deg about (cx, cy), scaled, shifted
-    const one = (i, box, cx, cy, deg, dx, dy, sx, sy, alpha) => {
-      if (alpha < 0.004) return;
-      const a = deg * Math.PI / 180, k = Math.cos(a), z = Math.sin(a), A = k * sx, B = z * sx, C = -z * sy, D = k * sy;
-      gl.uniform4f(u.uBox, ...box); gl.uniform3f(u.uX, A, C, cx - A * cx - C * cy + dx); gl.uniform3f(u.uY, B, D, cy - B * cx - D * cy + dy);
-      for (const [unit, loc] of [[1, u.uB], [0, u.uA]]) { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, c.tex[i]); gl.uniform1i(loc, unit); }
-      gl.uniform1f(u.uMa, alpha);
-      gl.uniform4f(u.uD, px * a0[0] / n / box[2], px * a0[1] / n / box[3], -px * a0[1] / n / box[2], px * a0[0] / n / box[3]);
-      this.drawMesh(this.quad);
-    };
-    const b = state.body, fx = c.box[0] + L.feet[0] / E, fy = c.box[1] + L.feet[1] / E;
-    const her = (i, box) => one(i, box, fx, fy, b.turn, 0, 0, b.sx, b.sy, 1);
-    her(state.frame ? c.at["a_" + state.frame] : c.end, c.box);
-    for (const k of state.patches) her(c.at["e_" + k], c.extra.box["e_" + k]);
-    for (const k in state.pieces) {
-      const [dx, dy, deg, alpha] = state.pieces[k], q = c.extra.box["l_" + k];
-      one(c.at["l_" + k], q, q[0] + q[2] / 2, q[1] + q[3] / 2, deg, dx / E, dy / E, 1, 1, alpha);
-    }
-    gl.disable(gl.BLEND);
+    gl.useProgram(p); gl.uniform3f(u.uVx, ...this.vx); gl.uniform3f(u.uVy, ...this.vy); gl.uniform1i(u.uTex, 0);
+    gl.uniform1f(u.uAlpha, 1); gl.uniform4f(u.uBox, ...box); gl.uniform3f(u.uX, 1, 0, 0); gl.uniform3f(u.uY, 0, 1, 0); gl.uniform4f(u.uSway, 0, 0, 1, 0);
+    this.drawMesh(this.quad);
+    const [W, H] = this.man.size, M = 90;
+    this.border([-M, -M, W + M, H + M]);
   }
 
-  // A pose as a puppet: c.extra.puppet = { layers: [{ name, part, box }], neck, wrist, ankle }, back to front.
+  // A pose as a puppet: c.extra.puppet = { layers: [{ name, part, box }], feet, and the joints }, back to front;
+  // what moves: Play.state() of loops.js.
   drawPuppet(name, { parts, patches, t, amp }) {
     const gl = this.gl, c = this.clips[name];
     if (this.lost || !this.w || !c) return;
@@ -349,20 +331,34 @@ export class Rig {
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.fb); gl.viewport(0, 0, this.fw, this.fh);
     gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     gl.useProgram(p); gl.uniform3f(u.uVx, ...this.vx); gl.uniform3f(u.uVy, ...this.vy); gl.activeTexture(gl.TEXTURE0); gl.uniform1i(u.uTex, 0);
-    const turn = (deg, [x, y]) => { const a = deg * Math.PI / 180, k = Math.cos(a), n = Math.sin(a); return [k, n, -n, k, x - k * x + n * y, y - n * x - k * y]; };
-    const head = turn(parts.head || 0, P.neck), sway = [6 * amp, P.neck[1] - 60, P.neck[1] + 560, 1.5 * t];
-    const M = { back: turn((parts.hair || 0), P.neck), ribbon: head, head, hand: turn(parts.hand || 0, P.wrist), foot: turn(parts.foot || 0, P.ankle) };
-    const draw = (i, box, m, s = null) => {
-      gl.uniform4f(u.uBox, ...box); gl.uniform3f(u.uX, m[0], m[2], m[4]); gl.uniform3f(u.uY, m[1], m[3], m[5]); gl.uniform4f(u.uSway, ...(s || [0, 0, 1, 0]));
+    // 2 x 3 matrices [a, b, c, d, e, f]: x = a x + c y + e, y = b x + d y + f
+    const turn = (deg, [x, y], dx = 0, dy = 0, sx = 1, sy = sx) => {
+      const a = deg * Math.PI / 180, k = Math.cos(a), n = Math.sin(a), A = k * sx, B = n * sx, C = -n * sy, D = k * sy;
+      return [A, B, C, D, x - A * x - C * y + dx, y - B * x - D * y + dy];
+    };
+    const mul = (M, N) => [M[0] * N[0] + M[2] * N[1], M[1] * N[0] + M[3] * N[1], M[0] * N[2] + M[2] * N[3], M[1] * N[2] + M[3] * N[3],
+      M[0] * N[4] + M[2] * N[5] + M[4], M[1] * N[4] + M[3] * N[5] + M[5]];
+    const b = parts.body, all = b ? turn(b.turn, P.feet, 0, 0, b.sx, b.sy) : one, head = turn(parts.head || 0, P.neck), sway = [6 * amp, P.neck[1] - 60, P.neck[1] + 560, 1.5 * t];
+    const arm = (n) => { const v = parts[n]; return v && P[n] ? turn(v.turn, P[n], v.dx, v.dy) : one; };
+    const M = { back: turn(parts.hair || 0, P.neck), ribbon: head, head, arm_l: arm("arm_l"), arm_r: arm("arm_r") };
+    if (P.wrist) M.hand = turn(parts.hand || 0, P.wrist);
+    if (P.ankle) M.foot = turn(parts.foot || 0, P.ankle);
+    M.hit = M.arm_l;                                     // the marks of a hit are where the swatter is
+    const draw = (i, box, m, s, alpha) => {
+      if (alpha < 0.004) return;
+      gl.uniform4f(u.uBox, ...box); gl.uniform3f(u.uX, m[0], m[2], m[4]); gl.uniform3f(u.uY, m[1], m[3], m[5]); gl.uniform4f(u.uSway, ...(s || [0, 0, 1, 0])); gl.uniform1f(u.uAlpha, alpha);
       gl.bindTexture(gl.TEXTURE_2D, c.tex[i]); this.drawMesh(s ? this.net : this.quad);
     };
     for (const l of P.layers) {
-      const b = l.box, v = parts[l.name]; let m = M[l.part] || one, s = l.part === "back" ? sway : l.part === "ribbon" ? [5 * amp, b[1] + 60, b[1] + b[3], 1.9 * t + 1] : l.part === "head" ? [5 * amp, P.neck[1] + 20, P.neck[1] + 520, 1.5 * t + 0.5] : null;
-      if (Array.isArray(v)) { const x = b[0] + b[2] / 2, y = b[1] + b[3] / 2, k = v[2]; m = [k, 0, 0, k, x - k * x + v[0], y - k * y + v[1]]; }
-      else if (l.name.startsWith("spark")) { const k = 1 + 0.14 * amp * Math.sin(2.6 * t + 1.7 * b[0]), x = b[0] + b[2] / 2, y = b[1] + b[3] / 2; m = [k, 0, 0, k, x - k * x, y - k * y]; }
-      draw(c.at["p_" + l.name], b, m, s);
-      if (l.name === "head") for (const k of patches) draw(c.at["e_" + k], c.extra.box["e_" + k], head);
+      const q = l.box, mid = [q[0] + q[2] / 2, q[1] + q[3] / 2], v = parts[l.name];
+      let m = M[l.part] || one, alpha = 1;
+      const s = l.name === "back" ? sway : l.name === "ribbon" ? [5 * amp, q[1] + 60, q[1] + q[3], 1.9 * t + 1] : l.name === "head" ? [5 * amp, P.neck[1] + 20, P.neck[1] + 520, 1.5 * t + 0.5] : null;
+      if (Array.isArray(v)) { m = mul(m, turn(v[3] || 0, mid, v[0], v[1], v[2])); alpha = v[4] ?? 1; }
+      else if (l.name.startsWith("spark")) m = turn(0, mid, 0, 0, 1 + 0.14 * amp * (Math.sin(2.6 * t + 1.7 * q[0]) - Math.sin(1.7 * q[0])));
+      if (l.part !== "fx" && l.part !== "bug" && l.part !== "trail" && l.part !== "swing") m = mul(all, m);
+      draw(c.at["p_" + l.name], q, m, s, alpha);
+      if (l.name === "head") for (const k of patches) draw(c.at["e_" + k], c.extra.box["e_" + k], mul(all, head), null, 1);
     }
-    this.border([c.box[0] - 40, c.box[1] - 40, c.box[0] + c.box[2] + 40, c.box[1] + c.box[3] + 40]);
+    this.border([c.box[0] - 60, c.box[1] - 60, c.box[0] + c.box[2] + 60, c.box[1] + c.box[3] + 60]);
   }
 }
