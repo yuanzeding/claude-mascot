@@ -65,10 +65,12 @@ async function loadClip(r, name) {
   }));
   const loop = LOOPS[name]; let extra = null;
   if (loop) {                                             // the pictures of what she does there
-    const L = await (await fetch(base + "loop.json")).json(); extra = { loop, img: {}, box: {} };
-    for (const n in L.patches) extra.box["e_" + n] = L.patches[n];
+    const json = async (f) => (await fetch(base + f)).json(), L = loop.patches && loop.patches.length || !loop.puppet ? await json("loop.json") : {};
+    extra = { loop, img: {}, box: {} };
+    if (loop.puppet) { extra.puppet = await json("puppet.json"); for (const l of extra.puppet.layers) extra.box["p_" + l.name] = l.box; }
+    for (const n in L.patches) if (!loop.patches || loop.patches.includes(n)) extra.box["e_" + n] = L.patches[n];
     for (const n in L.pieces) extra.box["l_" + n] = L.pieces[n];
-    await Promise.all(loop.frames.map((n) => "a_" + n).concat(Object.keys(extra.box)).map(async (n) => {
+    await Promise.all((loop.frames || []).map((n) => "a_" + n).concat(Object.keys(extra.box)).map(async (n) => {
       const i = extra.img[n] = new Image(); i.src = `${base}${n}.webp`; await i.decode();
     }));
   }
@@ -290,7 +292,7 @@ function frame(now) {
     rig.setView(view(m));
     if (!transit.clip || transit.p < 1) rig.draw(pose);
     if (target && target !== transit.clip && !transit.clip) rig.prepare(target, 2);     // while she settles
-    if (transit.clip && play.busy) rig.drawPose(transit.clip, play.state());
+    if (transit.clip && play.busy) (LOOPS[transit.clip].puppet ? rig.drawPuppet(transit.clip, play.state()) : rig.drawPose(transit.clip, play.state()));
     else if (transit.clip) rig.drawClip(transit.clip, transit.blend);
   }
   lastFrame = now;

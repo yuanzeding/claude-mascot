@@ -100,6 +100,16 @@ void main() {
   gl_Position = vec4(dot(uVx, s), dot(uVy, s), 0., 1.);
 }`;
 
+// a layer of a puppet: turned as a whole, hair also sways towards its ends (uSway: px, from height, to height, phase)
+const VERT_L = `
+attribute vec2 aPos; uniform vec4 uBox, uSway; uniform vec3 uVx, uVy, uX, uY; varying vec2 vUv;
+void main() {
+  vUv = aPos*.5 + .5; vec3 p = vec3(uBox.xy + vUv*uBox.zw, 1.), s = vec3(dot(uX, p), dot(uY, p), 1.);
+  float k = smoothstep(uSway.y, uSway.z, p.y);
+  s.x += uSway.x*k*sin(uSway.w - p.y*.006); s.y += .25*uSway.x*k*sin(uSway.w*.8 - p.x*.004);
+  gl_Position = vec4(dot(uVx, s), dot(uVy, s), 0., 1.);
+}`;
+
 const lerpAt = (xs, ys, x) => {
   if (x <= xs[0]) return ys[0];
   for (let i = 1; i < xs.length; i++) if (x <= xs[i]) return ys[i - 1] + (ys[i] - ys[i - 1]) * (x - xs[i - 1]) / (xs[i] - xs[i - 1]);
@@ -160,7 +170,7 @@ export class Rig {
   setup() {
     const gl = this.gl, man = this.man, two = typeof WebGL2RenderingContext !== "undefined" && gl instanceof WebGL2RenderingContext;
     this.pLayer = program(gl, VERT, FRAG); this.pEyes = program(gl, VERT, FRAG_EYES); this.pOut = program(gl, VERT_Q, FRAG_OUT);
-    this.pClip = program(gl, VERT_C, FRAG_C); this.pPose = program(gl, VERT_P, FRAG_C);
+    this.pClip = program(gl, VERT_C, FRAG_C); this.pPose = program(gl, VERT_P, FRAG_C); this.pPart = program(gl, VERT_L, FRAG);
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
     this.tex = {}; this.two = two;
     for (const n in this.img) this.tex[n] = this.texture(this.img[n]);
@@ -172,7 +182,7 @@ export class Rig {
       const eye = n === "eyes" || n === "lash";
       this.mesh[n] = grid(gl, man.layers[n === "eyes" ? "white" : n], eye ? 4 : STEP, eye ? lids : null);
     }
-    this.quad = grid(gl, [-1, -1, 2, 2], 2);
+    this.quad = grid(gl, [-1, -1, 2, 2], 2); this.net = grid(gl, [-1, -1, 2, 2], 2 / 24);
     this.fbTex = gl.createTexture(); this.fb = gl.createFramebuffer();
   }
 
@@ -259,13 +269,20 @@ export class Rig {
       }
       this.drawMesh(this.mesh[n]);
     }
+    const [W, H] = this.man.size, M = 60;
+    this.border([-M, -M, W + M, H + M]);
+  }
+
+  // what was drawn into the frame buffer, with the white border, to the window; only inside `area` (sticker pixels)
+  border([ax, ay, bx, by]) {
+    const gl = this.gl;
     gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, this.w, this.h); gl.disable(gl.BLEND);
     gl.useProgram(this.pOut.p); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.fbTex);
     gl.uniform1i(this.pOut.u.uTex, 0); gl.uniform2f(this.pOut.u.uR, BORDER * this.k / this.w, BORDER * this.k / this.h);
     gl.uniform2f(this.pOut.u.uPx, 1 / this.w, 1 / this.h);
     gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
-    const [W, H] = this.man.size, M = 60, xs = [], ys = [];          // only where she can be: the border pass is the costly one
-    for (const [x, y] of [[-M, -M], [W + M, -M], [-M, H + M], [W + M, H + M]]) {
+    const xs = [], ys = [];          // only where she can be: the border pass is the costly one
+    for (const [x, y] of [[ax, ay], [bx, ay], [ax, by], [bx, by]]) {
       xs.push((this.vx[0] * x + this.vx[1] * y + this.vx[2] + 1) / 2 * this.w); ys.push((this.vy[0] * x + this.vy[1] * y + this.vy[2] + 1) / 2 * this.h);
     }
     const x0 = Math.max(0, Math.floor(Math.min(...xs))), y0 = Math.max(0, Math.floor(Math.min(...ys)));
@@ -321,5 +338,31 @@ export class Rig {
       one(c.at["l_" + k], q, q[0] + q[2] / 2, q[1] + q[3] / 2, deg, dx / E, dy / E, 1, 1, alpha);
     }
     gl.disable(gl.BLEND);
+  }
+
+  // A pose as a puppet: c.extra.puppet = { layers: [{ name, part, box }], neck, wrist, ankle }, back to front.
+  drawPuppet(name, { parts, patches, t, amp }) {
+    const gl = this.gl, c = this.clips[name];
+    if (this.lost || !this.w || !c) return;
+    this.prepare(name);
+    const P = c.extra.puppet, { p, u } = this.pPart, one = [1, 0, 0, 1, 0, 0];
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.fb); gl.viewport(0, 0, this.fw, this.fh);
+    gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.useProgram(p); gl.uniform3f(u.uVx, ...this.vx); gl.uniform3f(u.uVy, ...this.vy); gl.activeTexture(gl.TEXTURE0); gl.uniform1i(u.uTex, 0);
+    const turn = (deg, [x, y]) => { const a = deg * Math.PI / 180, k = Math.cos(a), n = Math.sin(a); return [k, n, -n, k, x - k * x + n * y, y - n * x - k * y]; };
+    const head = turn(parts.head || 0, P.neck), sway = [6 * amp, P.neck[1] - 60, P.neck[1] + 560, 1.5 * t];
+    const M = { back: turn((parts.hair || 0), P.neck), ribbon: head, head, hand: turn(parts.hand || 0, P.wrist), foot: turn(parts.foot || 0, P.ankle) };
+    const draw = (i, box, m, s = null) => {
+      gl.uniform4f(u.uBox, ...box); gl.uniform3f(u.uX, m[0], m[2], m[4]); gl.uniform3f(u.uY, m[1], m[3], m[5]); gl.uniform4f(u.uSway, ...(s || [0, 0, 1, 0]));
+      gl.bindTexture(gl.TEXTURE_2D, c.tex[i]); this.drawMesh(s ? this.net : this.quad);
+    };
+    for (const l of P.layers) {
+      const b = l.box, v = parts[l.name]; let m = M[l.part] || one, s = l.part === "back" ? sway : l.part === "ribbon" ? [5 * amp, b[1] + 60, b[1] + b[3], 1.9 * t + 1] : l.part === "head" ? [5 * amp, P.neck[1] + 20, P.neck[1] + 520, 1.5 * t + 0.5] : null;
+      if (Array.isArray(v)) { const x = b[0] + b[2] / 2, y = b[1] + b[3] / 2, k = v[2]; m = [k, 0, 0, k, x - k * x + v[0], y - k * y + v[1]]; }
+      else if (l.name.startsWith("spark")) { const k = 1 + 0.14 * amp * Math.sin(2.6 * t + 1.7 * b[0]), x = b[0] + b[2] / 2, y = b[1] + b[3] / 2; m = [k, 0, 0, k, x - k * x, y - k * y]; }
+      draw(c.at["p_" + l.name], b, m, s);
+      if (l.name === "head") for (const k of patches) draw(c.at["e_" + k], c.extra.box["e_" + k], head);
+    }
+    this.border([c.box[0] - 40, c.box[1] - 40, c.box[0] + c.box[2] + 40, c.box[1] + c.box[3] + 40]);
   }
 }

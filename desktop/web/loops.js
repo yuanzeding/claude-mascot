@@ -71,32 +71,42 @@ export const LOOPS = {
     },
   },
 
-  // taps her cheek, looks elsewhere, blinks
+  // The thinking poses are puppets: whole layers that turn about joints (chibi_live/build_puppet.py). at(t) gives
+  // parts: { head, hand, foot, hair (degrees), cloud: [dx, dy, scale], ... } and the patches of her eyes, which go with the head.
+  // taps her cheek, looks elsewhere, blinks; her foot swings, the thought floats
   thinking_cloud: {
-    feet: [360, 800], frames: [], patches: ["tap", "look", "blink"],
+    puppet: true, patches: ["look", "blink"],
     at(t) {
-      const c = t % 6.4, eyes = during(c, [1.5, 1.5 + BLINK], [3.7, 3.7 + BLINK], [5.6, 5.6 + BLINK]) ? ["blink"] : during(c, [1.5, 3.7]) ? ["look"] : [];
-      return { frame: null, patches: [...(during(c, [0.4, 0.62], [0.84, 1.06], [4.2, 4.42], [4.64, 4.86], [5.08, 5.3]) ? ["tap"] : []), ...eyes],
-        body: { turn: 0.9 * Math.sin(TAU * t / 6.4), sx: 1, sy: 1 } };
+      const c = t % 7.2, tap = (a) => keys(c, [[a, 0], [a + 0.2, 1], [a + 0.27, 1], [a + 0.41, 0]]);
+      const eyes = during(c, [1.7, 1.7 + BLINK], [4.1, 4.1 + BLINK], [6.3, 6.3 + BLINK]) ? ["blink"] : during(c, [1.7, 4.1]) ? ["look"] : [];
+      const away = keys(c, [[1.6, 0], [2.2, 1], [4.0, 1], [4.7, 0]]);
+      return { patches: eyes, parts: {
+        hand: -9 * (tap(0.35) + tap(0.85) + tap(4.9) + tap(5.4) + tap(5.9)), head: 2.4 * away - 0.9 * Math.sin(TAU * t / 7.2), hair: 1.1 * away,
+        foot: 4.5 - 4.5 * Math.cos(TAU * t / 1.8), cloud: [3 * Math.sin(TAU * t / 7.2), -9 * Math.sin(TAU * t / 3.6), 1] } };
     },
   },
 
-  // glances over and back, blinks, taps her foot
+  // strokes her chin, glances over and back, blinks, taps her foot
   side_eye: {
-    feet: [330, 690], frames: ["foot"], patches: ["look", "blink"],
+    puppet: true, patches: ["look", "blink"],
     at(t) {
-      const c = t % 5.6, eyes = during(c, [1.2, 1.2 + BLINK], [3.2, 3.2 + BLINK], [3.45, 3.45 + BLINK]) ? ["blink"] : during(c, [1.2, 3.2]) ? ["look"] : [];
-      return { frame: during(c, [3.9, 4.06], [4.22, 4.38], [4.54, 4.7]) ? "foot" : null, patches: eyes, body: { turn: 0.7 * Math.sin(TAU * t / 5.6), sx: 1, sy: 1 } };
+      const c = t % 6.4, tap = (a) => keys(c, [[a, 0], [a + 0.16, 1], [a + 0.28, 0]]);
+      const eyes = during(c, [1.9, 1.9 + BLINK], [3.9, 3.9 + BLINK], [4.15, 4.15 + BLINK]) ? ["blink"] : during(c, [1.9, 3.9]) ? ["look"] : [];
+      const over = keys(c, [[1.8, 0], [2.3, 1], [3.8, 1], [4.4, 0]]), rub = keys(c, [[0, 0], [0.3, 1], [1.5, 1], [1.8, 0]]);
+      return { patches: eyes, parts: {
+        hand: -3 * rub * (1 - Math.cos(TAU * c / 0.75)), head: -2.6 * over + 0.7 * Math.sin(TAU * t / 6.4), hair: -1.2 * over,
+        foot: -13 * (tap(4.6) + tap(4.95) + tap(5.3) + tap(2.6) + tap(2.95)) } };
     },
   },
 
-  // wags her finger, then holds it up
+  // wags her finger and tilts her head with it; the lifted foot swings, the bulb glows
   idea: {
-    feet: [325, 715], frames: ["left", "right"],
+    puppet: true, patches: [],
     at(t) {
-      const c = t % 3.4, s = 0.13, w = [];
-      for (let i = 0; i < 3; i++) w.push([0.15 + 4 * i * s, "left"], [0.15 + (4 * i + 1) * s, null], [0.15 + (4 * i + 2) * s, "right"], [0.15 + (4 * i + 3) * s, null]);
-      return { frame: step(c, w), patches: [], body: { turn: 0.8 * Math.sin(TAU * t / 3.4), sx: 1, sy: 1 } };
+      const c = t % 4.2, on = keys(c, [[0, 0], [0.35, 1], [2.1, 1], [2.5, 0]]), w = Math.sin(TAU * c / 0.7);
+      return { patches: [], parts: {
+        hand: 11 * on * w, head: 1.3 * on * Math.sin(TAU * c / 0.7 - 0.7) + 1.6 * keys(c, [[2.4, 0], [2.9, 1], [3.6, 1], [4.2, 0]]), hair: 0.8 * keys(c, [[2.5, 0], [3, 1], [3.6, 1], [4.2, 0]]),
+        foot: 6.5 * Math.sin(TAU * t / 1.4), bulb: [0, -5 * Math.sin(TAU * t / 2.1), 1 + 0.05 * (1 - Math.cos(TAU * t / 1.05))] } };
     },
   },
 };
@@ -104,7 +114,7 @@ export const LOOPS = {
 // How far a loop is turned on: it starts when she has arrived in the pose, and she is back to the pose
 // as it is before she leaves it.
 export class Play {
-  constructor(onS = 0.25, offS = 0.12) { Object.assign(this, { onS, offS, on: 0, t: 0, pose: null, stay: false }); }
+  constructor(onS = 0.3, offS = 0.16) { Object.assign(this, { onS, offS, on: 0, t: 0, pose: null, stay: false }); }
   step(dt, pose, stay) {
     if (pose !== this.pose) { this.pose = pose; this.on = this.t = 0; }
     this.stay = stay;
@@ -116,6 +126,11 @@ export class Play {
   get busy() { return this.on > 0; }
   state() {
     const L = LOOPS[this.pose], m = L.at(this.t), k = smooth(this.on), to1 = (v) => 1 + (v - 1) * k, pieces = {};
+    if (L.puppet) {
+      const parts = {};
+      for (const n in m.parts) { const v = m.parts[n]; parts[n] = Array.isArray(v) ? [v[0] * k, v[1] * k, to1(v[2])] : v * k; }
+      return { parts, patches: this.stay ? m.patches : [], t: this.t, amp: k };
+    }
     for (const n in m.pieces || {}) { const [x, y, r, a] = m.pieces[n]; pieces[n] = [x * k, y * k, r * k, to1(a)]; }
     return { frame: (this.stay ? m.frame : null) || L.still || null, patches: this.stay ? m.patches : [], pieces,
       body: { turn: m.body.turn * k, sx: to1(m.body.sx), sy: to1(m.body.sy) } };
